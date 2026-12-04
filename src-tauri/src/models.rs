@@ -2,25 +2,25 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VitalSigns {
-    pub heart_rate: Option<f32>,       // bpm (e.g. 40 - 180)
-    pub resp_rate: Option<f32>,        // breaths/min (e.g. 8 - 40)
-    pub systolic_bp: Option<f32>,      // mmHg
-    pub diastolic_bp: Option<f32>,     // mmHg
+    pub heart_rate: Option<f32>,             // bpm (e.g. 40 - 180)
+    pub resp_rate: Option<f32>,              // breaths/min (e.g. 8 - 40)
+    pub systolic_bp: Option<f32>,            // mmHg
+    pub diastolic_bp: Option<f32>,           // mmHg
     pub mean_arterial_pressure: Option<f32>, // mmHg
-    pub spo2: Option<f32>,             // % (e.g. 70 - 100)
-    pub temp_c: Option<f32>,           // Celsius (e.g. 34.0 - 41.0)
+    pub spo2: Option<f32>,                   // % (e.g. 70 - 100)
+    pub temp_c: Option<f32>,                 // Celsius (e.g. 34.0 - 41.0)
     pub on_supplemental_o2: bool,
-    pub consciousness: String,         // "ALERT", "VOICE", "PAIN", "UNRESPONSIVE"
+    pub consciousness: String, // "ALERT", "VOICE", "PAIN", "UNRESPONSIVE"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LabResults {
-    pub lactate: Option<f32>,          // mmol/L (normal 0.5 - 2.0; >4.0 septic shock marker)
-    pub wbc: Option<f32>,              // K/uL (normal 4.0 - 11.0)
-    pub creatinine: Option<f32>,       // mg/dL (normal 0.6 - 1.2; renal failure > 2.0)
-    pub platelets: Option<f32>,        // K/uL (normal 150 - 450; SOFA coag < 100)
-    pub bilirubin: Option<f32>,        // mg/dL (normal 0.2 - 1.2)
-    pub ph: Option<f32>,               // blood pH
+    pub lactate: Option<f32>, // mmol/L (normal 0.5 - 2.0; >4.0 septic shock marker)
+    pub wbc: Option<f32>,     // K/uL (normal 4.0 - 11.0)
+    pub creatinine: Option<f32>, // mg/dL (normal 0.6 - 1.2; renal failure > 2.0)
+    pub platelets: Option<f32>, // K/uL (normal 150 - 450; SOFA coag < 100)
+    pub bilirubin: Option<f32>, // mg/dL (normal 0.2 - 1.2)
+    pub ph: Option<f32>,      // blood pH
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

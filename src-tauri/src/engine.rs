@@ -1,9 +1,9 @@
-use std::collections::HashMap;
-use std::sync::Mutex;
 use crate::data::generate_mimic_cohort;
 use crate::models::{
     PatientAlert, PatientCohortRecord, PatientSnapshot, PatientSummary, WardSimulationState,
 };
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 pub struct SimulationState {
     pub cohort: Vec<PatientCohortRecord>,
@@ -62,14 +62,17 @@ impl SimulationManager {
     pub fn snooze_alert(&self, alert_id: &str, minutes: i32) -> WardSimulationState {
         let mut state = self.inner.lock().unwrap();
         let un_snooze_at = state.current_time_offset_min + minutes;
-        state.snoozed_alerts.insert(alert_id.to_string(), un_snooze_at);
+        state
+            .snoozed_alerts
+            .insert(alert_id.to_string(), un_snooze_at);
         build_ward_summary(&state)
     }
 
     pub fn tick(&self, delta_simulation_minutes: i32) -> WardSimulationState {
         let mut state = self.inner.lock().unwrap();
         if state.is_playing {
-            let next_min = state.current_time_offset_min + delta_simulation_minutes * state.speed_multiplier;
+            let next_min =
+                state.current_time_offset_min + delta_simulation_minutes * state.speed_multiplier;
             if next_min > state.max_time_offset_min {
                 state.current_time_offset_min = 0; // loop demo
             } else {
@@ -113,7 +116,11 @@ fn build_ward_summary(state: &SimulationState) -> WardSimulationState {
             false
         };
 
-        let is_ack = state.acknowledged_alerts.get(&alert_key).copied().unwrap_or(false);
+        let is_ack = state
+            .acknowledged_alerts
+            .get(&alert_key)
+            .copied()
+            .unwrap_or(false);
 
         if !is_snoozed {
             if current_snap.news2.total >= 7 || delta_score >= 4 {
@@ -141,8 +148,13 @@ fn build_ward_summary(state: &SimulationState) -> WardSimulationState {
                     bed_number: patient.bed.clone(),
                     patient_name: patient.name.clone(),
                     severity: "WARNING".to_string(),
-                    title: format!("Moderate Risk Escalation (Score: {})", current_snap.news2.total),
-                    explanation: "Approaching critical threshold. Increase frequency of vitals observation.".to_string(),
+                    title: format!(
+                        "Moderate Risk Escalation (Score: {})",
+                        current_snap.news2.total
+                    ),
+                    explanation:
+                        "Approaching critical threshold. Increase frequency of vitals observation."
+                            .to_string(),
                     timestamp_min: curr_min,
                     acknowledged: is_ack,
                     snoozed_until_min: None,
@@ -169,8 +181,15 @@ fn build_ward_summary(state: &SimulationState) -> WardSimulationState {
     // Sort: Sickest patients rise to the top!
     // Priority: NEWS2 total score descending, then staleness/missing priority
     patients.sort_by(|a, b| {
-        b.current_snapshot.news2.total.cmp(&a.current_snapshot.news2.total)
-            .then_with(|| b.current_snapshot.sofa_est.cmp(&a.current_snapshot.sofa_est))
+        b.current_snapshot
+            .news2
+            .total
+            .cmp(&a.current_snapshot.news2.total)
+            .then_with(|| {
+                b.current_snapshot
+                    .sofa_est
+                    .cmp(&a.current_snapshot.sofa_est)
+            })
     });
 
     WardSimulationState {
@@ -203,14 +222,22 @@ fn get_interpolated_snapshot(patient: &PatientCohortRecord, minute: i32) -> Pati
         let s2 = &snaps[i + 1];
         if minute >= s1.time_offset_min && minute <= s2.time_offset_min {
             let span = (s2.time_offset_min - s1.time_offset_min) as f32;
-            let ratio = if span > 0.0 { (minute - s1.time_offset_min) as f32 / span } else { 0.0 };
+            let ratio = if span > 0.0 {
+                (minute - s1.time_offset_min) as f32 / span
+            } else {
+                0.0
+            };
 
             // Linearly interpolate numeric vitals
             let hr = interp_opt(s1.vitals.heart_rate, s2.vitals.heart_rate, ratio);
             let rr = interp_opt(s1.vitals.resp_rate, s2.vitals.resp_rate, ratio);
             let sbp = interp_opt(s1.vitals.systolic_bp, s2.vitals.systolic_bp, ratio);
             let dbp = interp_opt(s1.vitals.diastolic_bp, s2.vitals.diastolic_bp, ratio);
-            let map = interp_opt(s1.vitals.mean_arterial_pressure, s2.vitals.mean_arterial_pressure, ratio);
+            let map = interp_opt(
+                s1.vitals.mean_arterial_pressure,
+                s2.vitals.mean_arterial_pressure,
+                ratio,
+            );
             let spo2 = interp_opt(s1.vitals.spo2, s2.vitals.spo2, ratio);
             let temp = interp_opt(s1.vitals.temp_c, s2.vitals.temp_c, ratio);
 
@@ -222,8 +249,16 @@ fn get_interpolated_snapshot(patient: &PatientCohortRecord, minute: i32) -> Pati
                 mean_arterial_pressure: map,
                 spo2,
                 temp_c: temp,
-                on_supplemental_o2: if ratio > 0.5 { s2.vitals.on_supplemental_o2 } else { s1.vitals.on_supplemental_o2 },
-                consciousness: if ratio > 0.5 { s2.vitals.consciousness.clone() } else { s1.vitals.consciousness.clone() },
+                on_supplemental_o2: if ratio > 0.5 {
+                    s2.vitals.on_supplemental_o2
+                } else {
+                    s1.vitals.on_supplemental_o2
+                },
+                consciousness: if ratio > 0.5 {
+                    s2.vitals.consciousness.clone()
+                } else {
+                    s1.vitals.consciousness.clone()
+                },
             };
 
             let labs = crate::models::LabResults {
@@ -235,12 +270,18 @@ fn get_interpolated_snapshot(patient: &PatientCohortRecord, minute: i32) -> Pati
                 ph: interp_opt(s1.labs.ph, s2.labs.ph, ratio),
             };
 
-            let staleness = (s1.staleness_minutes as f32 * (1.0 - ratio) + s2.staleness_minutes as f32 * ratio) as i32;
-            let sofa = if ratio > 0.5 { s2.sofa_est } else { s1.sofa_est };
+            let staleness = (s1.staleness_minutes as f32 * (1.0 - ratio)
+                + s2.staleness_minutes as f32 * ratio) as i32;
+            let sofa = if ratio > 0.5 {
+                s2.sofa_est
+            } else {
+                s1.sofa_est
+            };
 
             let news2 = crate::clinical::calculate_news2(&vitals);
             let confidence = crate::clinical::evaluate_confidence(&vitals, staleness);
-            let contributing_factors = crate::clinical::generate_explainability(&vitals, &labs, &news2);
+            let contributing_factors =
+                crate::clinical::generate_explainability(&vitals, &labs, &news2);
 
             return PatientSnapshot {
                 time_offset_min: minute,
@@ -261,8 +302,20 @@ fn get_interpolated_snapshot(patient: &PatientCohortRecord, minute: i32) -> Pati
 fn interp_opt(a: Option<f32>, b: Option<f32>, ratio: f32) -> Option<f32> {
     match (a, b) {
         (Some(v1), Some(v2)) => Some(v1 * (1.0 - ratio) + v2 * ratio),
-        (Some(v1), None) => if ratio < 0.5 { Some(v1) } else { None },
-        (None, Some(v2)) => if ratio >= 0.5 { Some(v2) } else { None },
+        (Some(v1), None) => {
+            if ratio < 0.5 {
+                Some(v1)
+            } else {
+                None
+            }
+        }
+        (None, Some(v2)) => {
+            if ratio >= 0.5 {
+                Some(v2)
+            } else {
+                None
+            }
+        }
         (None, None) => None,
     }
 }

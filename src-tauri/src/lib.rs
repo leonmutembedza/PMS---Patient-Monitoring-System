@@ -1,3 +1,4 @@
+mod auth;
 mod clinical;
 mod data;
 mod engine;
@@ -5,8 +6,65 @@ mod models;
 
 use engine::SimulationManager;
 use models::{PatientCohortRecord, WardSimulationState};
+use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use auth::{AuthError, AuthStore, UserSession};
+
+#[tauri::command]
+fn bootstrap_admin(
+    username: String,
+    password: String,
+    display_name: String,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<(), String> {
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .bootstrap_admin(&username, &password, &display_name)
+        .map_err(|error: AuthError| error.to_string())
+}
+
+#[tauri::command]
+fn login(
+    username: String,
+    password: String,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<UserSession, String> {
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .login(&username, &password)
+        .map_err(|error: AuthError| error.to_string())
+}
+
+#[tauri::command]
+fn logout(auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<(), String> {
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .logout()
+        .map_err(|error: AuthError| error.to_string())
+}
+
+#[tauri::command]
+fn get_current_user(auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<Option<UserSession>, String> {
+    Ok(auth
+        .lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .current_session())
+}
+
+#[tauri::command]
+fn has_permission(
+    resource: String,
+    action: String,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<bool, String> {
+    Ok(auth
+        .lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .has_permission(&resource, &action))
+}
 
 // Tauri IPC Commands
 #[tauri::command]
@@ -71,6 +129,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(sim_manager)
         .setup(move |app| {
+            let app_data_dir: PathBuf = app
+                .path()
+                .app_data_dir()
+                .map_err(|error| error.to_string())?;
+            std::fs::create_dir_all(&app_data_dir).map_err(|error| error.to_string())?;
+            let auth_db_path = app_data_dir.join("pms-auth.sqlite3");
+            let auth_store = AuthStore::open(auth_db_path).map_err(|error| error.to_string())?;
+            app.manage(Arc::new(Mutex::new(auth_store)));
             let handle: AppHandle = app.handle().clone();
             // Background real-time simulation tick thread (pushes state via window.emit every 1 sec)
             std::thread::spawn(move || {
@@ -83,6 +149,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            bootstrap_admin,
+            login,
+            logout,
+            get_current_user,
+            has_permission,
             get_ward_state,
             get_patient_details,
             set_playback,

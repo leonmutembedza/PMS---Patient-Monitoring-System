@@ -91,9 +91,16 @@ pub fn calculate_news2(vitals: &VitalSigns) -> News2Score {
         }
     }
 
-    let total = rr_score + spo2_score + o2_score + sbp_score + hr_score + consciousness_score + temp_score;
+    let total =
+        rr_score + spo2_score + o2_score + sbp_score + hr_score + consciousness_score + temp_score;
 
-    let risk_tier = if total >= 7 || rr_score >= 3 || spo2_score >= 3 || sbp_score >= 3 || hr_score >= 3 || temp_score >= 3 {
+    let risk_tier = if total >= 7
+        || rr_score >= 3
+        || spo2_score >= 3
+        || sbp_score >= 3
+        || hr_score >= 3
+        || temp_score >= 3
+    {
         "HIGH"
     } else if total >= 5 {
         "MEDIUM"
@@ -117,7 +124,11 @@ pub fn calculate_news2(vitals: &VitalSigns) -> News2Score {
 }
 
 /// Generates clear, plain-language explainability drivers for clinicians
-pub fn generate_explainability(vitals: &VitalSigns, labs: &LabResults, news2: &News2Score) -> Vec<ContributingFactor> {
+pub fn generate_explainability(
+    vitals: &VitalSigns,
+    labs: &LabResults,
+    news2: &News2Score,
+) -> Vec<ContributingFactor> {
     let mut factors = Vec::new();
 
     // High blood pressure drop / shock / hypertension
@@ -126,7 +137,10 @@ pub fn generate_explainability(vitals: &VitalSigns, labs: &LabResults, news2: &N
             factors.push(ContributingFactor {
                 parameter: "Blood Pressure".to_string(),
                 impact: "HIGH".to_string(),
-                description: format!("Severe hypotension (SBP {:.0} mmHg) indicative of circulatory failure", sbp),
+                description: format!(
+                    "Severe hypotension (SBP {:.0} mmHg) indicative of circulatory failure",
+                    sbp
+                ),
                 points: news2.sbp_score,
             });
         } else if sbp <= 100.0 {
@@ -166,7 +180,10 @@ pub fn generate_explainability(vitals: &VitalSigns, labs: &LabResults, news2: &N
             factors.push(ContributingFactor {
                 parameter: "Serum Lactate".to_string(),
                 impact: "MODERATE".to_string(),
-                description: format!("Elevated lactate ({:.1} mmol/L) suggests emerging hypoperfusion", lac),
+                description: format!(
+                    "Elevated lactate ({:.1} mmol/L) suggests emerging hypoperfusion",
+                    lac
+                ),
                 points: 1,
             });
         }
@@ -185,7 +202,10 @@ pub fn generate_explainability(vitals: &VitalSigns, labs: &LabResults, news2: &N
             factors.push(ContributingFactor {
                 parameter: "Respiration Rate".to_string(),
                 impact: "HIGH".to_string(),
-                description: format!("Severe bradypnoea ({:.0} bpm) - risk of respiratory arrest", rr),
+                description: format!(
+                    "Severe bradypnoea ({:.0} bpm) - risk of respiratory arrest",
+                    rr
+                ),
                 points: news2.rr_score,
             });
         } else if rr >= 21.0 {
@@ -210,14 +230,30 @@ pub fn generate_explainability(vitals: &VitalSigns, labs: &LabResults, news2: &N
             factors.push(ContributingFactor {
                 parameter: "Oxygen Saturation".to_string(),
                 impact: "HIGH".to_string(),
-                description: format!("Severe hypoxia (SpO2 {:.0}%) on {}", spo2, if vitals.on_supplemental_o2 { "supplemental O2" } else { "room air" }),
+                description: format!(
+                    "Severe hypoxia (SpO2 {:.0}%) on {}",
+                    spo2,
+                    if vitals.on_supplemental_o2 {
+                        "supplemental O2"
+                    } else {
+                        "room air"
+                    }
+                ),
                 points: news2.spo2_score,
             });
         } else if spo2 <= 93.0 {
             factors.push(ContributingFactor {
                 parameter: "Oxygen Saturation".to_string(),
                 impact: "MODERATE".to_string(),
-                description: format!("Moderate hypoxemia (SpO2 {:.0}%) on {}", spo2, if vitals.on_supplemental_o2 { "supplemental O2" } else { "room air" }),
+                description: format!(
+                    "Moderate hypoxemia (SpO2 {:.0}%) on {}",
+                    spo2,
+                    if vitals.on_supplemental_o2 {
+                        "supplemental O2"
+                    } else {
+                        "room air"
+                    }
+                ),
                 points: news2.spo2_score,
             });
         } else if spo2 <= 95.0 {
@@ -245,7 +281,10 @@ pub fn generate_explainability(vitals: &VitalSigns, labs: &LabResults, news2: &N
             factors.push(ContributingFactor {
                 parameter: "Heart Rate".to_string(),
                 impact: "HIGH".to_string(),
-                description: format!("Extreme tachycardia ({:.0} bpm) with impending decompensation", hr),
+                description: format!(
+                    "Extreme tachycardia ({:.0} bpm) with impending decompensation",
+                    hr
+                ),
                 points: news2.hr_score,
             });
         } else if hr >= 111.0 {
@@ -324,8 +363,16 @@ pub fn generate_explainability(vitals: &VitalSigns, labs: &LabResults, news2: &N
 
     // Sort factors by impact (HIGH first) then points descending
     factors.sort_by(|a, b| {
-        let rank_a = match a.impact.as_str() { "HIGH" => 3, "MODERATE" => 2, _ => 1 };
-        let rank_b = match b.impact.as_str() { "HIGH" => 3, "MODERATE" => 2, _ => 1 };
+        let rank_a = match a.impact.as_str() {
+            "HIGH" => 3,
+            "MODERATE" => 2,
+            _ => 1,
+        };
+        let rank_b = match b.impact.as_str() {
+            "HIGH" => 3,
+            "MODERATE" => 2,
+            _ => 1,
+        };
         rank_b.cmp(&rank_a).then_with(|| b.points.cmp(&a.points))
     });
 
@@ -335,10 +382,18 @@ pub fn generate_explainability(vitals: &VitalSigns, labs: &LabResults, news2: &N
 /// Evaluates confidence level based on missing inputs and staleness
 pub fn evaluate_confidence(vitals: &VitalSigns, staleness_minutes: i32) -> String {
     let mut missing_count = 0;
-    if vitals.heart_rate.is_none() { missing_count += 1; }
-    if vitals.resp_rate.is_none() { missing_count += 1; }
-    if vitals.systolic_bp.is_none() { missing_count += 1; }
-    if vitals.spo2.is_none() { missing_count += 1; }
+    if vitals.heart_rate.is_none() {
+        missing_count += 1;
+    }
+    if vitals.resp_rate.is_none() {
+        missing_count += 1;
+    }
+    if vitals.systolic_bp.is_none() {
+        missing_count += 1;
+    }
+    if vitals.spo2.is_none() {
+        missing_count += 1;
+    }
 
     if staleness_minutes > 180 || missing_count >= 2 {
         "UNRELIABLE".to_string()

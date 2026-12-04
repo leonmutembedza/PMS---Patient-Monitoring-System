@@ -1,0 +1,323 @@
+use argon2::{
+    Argon2,
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+};
+use rand_core::OsRng;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use thiserror::Error;
+use uuid::Uuid;
+
+#[derive(Debug, Error)]
+pub enum AuthError {
+    #[error("database error: {0}")]
+    Database(#[from] rusqlite::Error),
+    #[error("password hashing error: {0}")]
+    PasswordHash(String),
+    #[error("invalid credentials")]
+    InvalidCredentials,
+    #[error("user is disabled")]
+    UserDisabled,
+    #[error("an administrator already exists")]
+    AdminAlreadyExists,
+    #[error("username and password are required")]
+    MissingCredentials,
+    #[error("password must be at least 12 characters")]
+    WeakPassword,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserSession {
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub roles: Vec<String>,
+    pub permissions: Vec<String>,
+}
+
+pub struct AuthStore {
+    connection: Connection,
+    current_session: Option<UserSession>,
+}
+
+impl AuthStore {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, AuthError> {
+        let connection = Connection::open(path)?;
+        let mut store = Self {
+            connection,
+            current_session: None,
+        };
+        store.initialize_schema()?;
+        Ok(store)
+    }
+
+    #[cfg(test)]
+    fn in_memory() -> Result<Self, AuthError> {
+        let connection = Connection::open_in_memory()?;
+        let mut store = Self {
+            connection,
+            current_session: None,
+        };
+        store.initialize_schema()?;
+        Ok(store)
+    }
+
+    fn initialize_schema(&mut self) -> Result<(), AuthError> {
+        self.connection.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE IF NOT EXISTS users (
+                 id TEXT PRIMARY KEY,
+                 username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                 display_name TEXT NOT NULL,
+                 password_hash TEXT NOT NULL,
+                 status TEXT NOT NULL DEFAULT 'ACTIVE',
+                 created_at TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS roles (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE
+             );
+             CREATE TABLE IF NOT EXISTS permissions (
+                 id TEXT PRIMARY KEY,
+                 resource TEXT NOT NULL,
+                 action TEXT NOT NULL,
+                 UNIQUE(resource, action)
+             );
+             CREATE TABLE IF NOT EXISTS user_roles (
+                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+                 PRIMARY KEY(user_id, role_id)
+             );
+             CREATE TABLE IF NOT EXISTS role_permissions (
+                 role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+                 permission_id TEXT NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+                 PRIMARY KEY(role_id, permission_id)
+             );
+             CREATE TABLE IF NOT EXISTS audit_events (
+                 id TEXT PRIMARY KEY,
+                 actor_user_id TEXT REFERENCES users(id),
+                 action TEXT NOT NULL,
+                 resource_type TEXT,
+                 resource_id TEXT,
+                 metadata_json TEXT,
+                 created_at TEXT NOT NULL
+             );",
+        )?;
+        self.seed_role_permissions()?;
+        Ok(())
+    }
+
+    fn seed_role_permissions(&self) -> Result<(), AuthError> {
+        let permissions = [
+            ("patients", "read"),
+            ("patients", "write"),
+            ("observations", "read"),
+            ("alerts", "acknowledge"),
+            ("administration", "manage"),
+            ("audit", "read"),
+        ];
+        for (resource, action) in permissions {
+            self.connection.execute(
+                "INSERT OR IGNORE INTO permissions(id, resource, action) VALUES (?1, ?2, ?3)",
+                params![Uuid::new_v4().to_string(), resource, action],
+            )?;
+        }
+        self.connection.execute(
+            "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, 'ADMIN')",
+            params![Uuid::new_v4().to_string()],
+        )?;
+        self.connection.execute(
+            "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, 'CLINICIAN')",
+            params![Uuid::new_v4().to_string()],
+        )?;
+        let admin_id: String =
+            self.connection
+                .query_row("SELECT id FROM roles WHERE name = 'ADMIN'", [], |row| {
+                    row.get(0)
+                })?;
+        let permission_ids = self
+            .connection
+            .prepare("SELECT id FROM permissions")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for permission_id in permission_ids {
+            self.connection.execute(
+                "INSERT OR IGNORE INTO role_permissions(role_id, permission_id) VALUES (?1, ?2)",
+                params![admin_id, permission_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn bootstrap_admin(
+        &self,
+        username: &str,
+        password: &str,
+        display_name: &str,
+    ) -> Result<(), AuthError> {
+        if username.trim().is_empty() || display_name.trim().is_empty() {
+            return Err(AuthError::MissingCredentials);
+        }
+        if password.chars().count() < 12 {
+            return Err(AuthError::WeakPassword);
+        }
+        let count: i64 = self
+            .connection
+            .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))?;
+        if count > 0 {
+            return Err(AuthError::AdminAlreadyExists);
+        }
+        let password_hash = hash_password(password)?;
+        let user_id = Uuid::new_v4().to_string();
+        self.connection.execute(
+            "INSERT INTO users(id, username, display_name, password_hash, created_at) VALUES (?1, ?2, ?3, ?4, datetime('now'))",
+            params![user_id, username.trim(), display_name.trim(), password_hash],
+        )?;
+        let role_id: String =
+            self.connection
+                .query_row("SELECT id FROM roles WHERE name = 'ADMIN'", [], |row| {
+                    row.get(0)
+                })?;
+        self.connection.execute(
+            "INSERT INTO user_roles(user_id, role_id) VALUES (?1, ?2)",
+            params![user_id, role_id],
+        )?;
+        self.record_audit(
+            Some(&user_id),
+            "BOOTSTRAP_ADMIN",
+            Some("users"),
+            Some(&user_id),
+        )?;
+        Ok(())
+    }
+
+    pub fn login(&mut self, username: &str, password: &str) -> Result<UserSession, AuthError> {
+        let row = self.connection.query_row(
+            "SELECT id, username, display_name, password_hash, status FROM users WHERE username = ?1",
+            params![username.trim()],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?)),
+        ).optional()?.ok_or(AuthError::InvalidCredentials)?;
+        if row.4 != "ACTIVE" {
+            return Err(AuthError::UserDisabled);
+        }
+        let parsed =
+            PasswordHash::new(&row.3).map_err(|e| AuthError::PasswordHash(e.to_string()))?;
+        Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .map_err(|_| AuthError::InvalidCredentials)?;
+        let roles = self.user_roles(&row.0)?;
+        let permissions = self.user_permissions(&row.0)?;
+        let session = UserSession {
+            user_id: row.0.clone(),
+            username: row.1,
+            display_name: row.2,
+            roles,
+            permissions,
+        };
+        self.record_audit(
+            Some(&session.user_id),
+            "LOGIN",
+            Some("users"),
+            Some(&session.user_id),
+        )?;
+        self.current_session = Some(session.clone());
+        Ok(session)
+    }
+
+    pub fn logout(&mut self) -> Result<(), AuthError> {
+        if let Some(session) = self.current_session.take() {
+            self.record_audit(
+                Some(&session.user_id),
+                "LOGOUT",
+                Some("users"),
+                Some(&session.user_id),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn current_session(&self) -> Option<UserSession> {
+        self.current_session.clone()
+    }
+
+    pub fn has_permission(&self, resource: &str, action: &str) -> bool {
+        self.current_session.as_ref().is_some_and(|session| {
+            session
+                .permissions
+                .iter()
+                .any(|permission| permission == &format!("{resource}:{action}"))
+        })
+    }
+
+    fn user_roles(&self, user_id: &str) -> Result<Vec<String>, AuthError> {
+        let mut statement = self.connection.prepare("SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id = r.id WHERE ur.user_id = ?1")?;
+        Ok(statement
+            .query_map(params![user_id], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn user_permissions(&self, user_id: &str) -> Result<Vec<String>, AuthError> {
+        let mut statement = self.connection.prepare("SELECT p.resource || ':' || p.action FROM permissions p JOIN role_permissions rp ON rp.permission_id = p.id JOIN user_roles ur ON ur.role_id = rp.role_id WHERE ur.user_id = ?1")?;
+        Ok(statement
+            .query_map(params![user_id], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn record_audit(
+        &self,
+        actor_user_id: Option<&str>,
+        action: &str,
+        resource_type: Option<&str>,
+        resource_id: Option<&str>,
+    ) -> Result<(), AuthError> {
+        self.connection.execute(
+            "INSERT INTO audit_events(id, actor_user_id, action, resource_type, resource_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))",
+            params![Uuid::new_v4().to_string(), actor_user_id, action, resource_type, resource_id],
+        )?;
+        Ok(())
+    }
+}
+
+fn hash_password(password: &str) -> Result<String, AuthError> {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|e| AuthError::PasswordHash(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bootstrap_login_permission_and_logout_work() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store
+            .bootstrap_admin("admin", "correct horse battery", "System Administrator")
+            .unwrap();
+        let session = store.login("admin", "correct horse battery").unwrap();
+        assert_eq!(session.username, "admin");
+        assert!(store.has_permission("patients", "read"));
+        assert!(store.has_permission("administration", "manage"));
+        store.logout().unwrap();
+        assert!(store.current_session().is_none());
+    }
+
+    #[test]
+    fn weak_password_and_wrong_password_are_rejected() {
+        let mut store = AuthStore::in_memory().unwrap();
+        assert!(matches!(
+            store.bootstrap_admin("admin", "short", "Admin"),
+            Err(AuthError::WeakPassword)
+        ));
+        store
+            .bootstrap_admin("admin", "correct horse battery", "Admin")
+            .unwrap();
+        assert!(matches!(
+            store.login("admin", "wrong password"),
+            Err(AuthError::InvalidCredentials)
+        ));
+    }
+}
