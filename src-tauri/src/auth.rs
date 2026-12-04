@@ -143,6 +143,7 @@ impl AuthStore {
             ("alerts", "acknowledge"),
             ("administration", "manage"),
             ("audit", "read"),
+            ("exports", "create"),
         ];
         for (resource, action) in permissions {
             self.connection.execute(

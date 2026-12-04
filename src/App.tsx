@@ -406,6 +406,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
       onOpenDialog: (diag) => setActiveDialog(diag),
       onAcknowledgeAlert: handleAcknowledge,
       currentDeptName: currentDeptMeta.fullName,
+      canExport: session.permissions.includes('exports:create'),
     });
   }, [
     selectedDepartment,
@@ -423,6 +424,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
     handleTogglePlay,
     handleReset,
     currentDeptMeta.fullName,
+    session.permissions,
   ]);
 
   return (

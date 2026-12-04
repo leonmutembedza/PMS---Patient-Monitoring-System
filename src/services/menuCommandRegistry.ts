@@ -36,6 +36,7 @@ export interface MenuCommandContext {
   // Alerts
   onAcknowledgeAlert?: (alertId: string) => void;
   currentDeptName: string;
+  canExport: boolean;
 }
 
 export function buildApplicationMenus(ctx: MenuCommandContext): MenuCategoryConfig[] {
@@ -76,7 +77,7 @@ export function buildApplicationMenus(ctx: MenuCommandContext): MenuCategoryConf
         {
           id: 'export_patient',
           label: 'Export Patient Report (CSV)...',
-          disabled: !ctx.selectedPatient,
+          disabled: !ctx.selectedPatient || !ctx.canExport,
           action: () => {
             if (ctx.selectedPatient) {
               exportPatientCsv(ctx.selectedPatient, ctx.currentDeptName, currentMin);
@@ -86,6 +87,7 @@ export function buildApplicationMenus(ctx: MenuCommandContext): MenuCategoryConf
         {
           id: 'export_dept',
           label: 'Export Department Report (CSV)...',
+          disabled: !ctx.canExport,
           action: () => {
             exportDepartmentCsv(ctx.currentDeptName, ctx.departmentPatients, currentMin);
           },
@@ -93,7 +95,7 @@ export function buildApplicationMenus(ctx: MenuCommandContext): MenuCategoryConf
         {
           id: 'print_patient',
           label: 'Print Patient Report...',
-          disabled: !ctx.selectedPatient,
+          disabled: !ctx.selectedPatient || !ctx.canExport,
           shortcut: 'Ctrl+P',
           action: () => {
             window.print();
@@ -141,7 +143,7 @@ export function buildApplicationMenus(ctx: MenuCommandContext): MenuCategoryConf
         {
           id: 'copy',
           label: 'Copy Selected Patient Summary',
-          disabled: !ctx.selectedPatient,
+          disabled: !ctx.selectedPatient || !ctx.canExport,
           shortcut: 'Ctrl+C',
           action: () => {
             if (ctx.selectedPatient) {
