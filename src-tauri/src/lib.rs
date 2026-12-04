@@ -2,6 +2,7 @@ mod auth;
 mod clinical;
 mod data;
 mod engine;
+mod interop;
 mod mimic;
 mod models;
 mod repository;
