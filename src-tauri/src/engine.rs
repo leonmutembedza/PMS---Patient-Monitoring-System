@@ -1,7 +1,7 @@
-use crate::data::generate_mimic_cohort;
 use crate::models::{
     PatientAlert, PatientCohortRecord, PatientSnapshot, PatientSummary, WardSimulationState,
 };
+use crate::repository::{CohortRepository, SyntheticRepository};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -21,7 +21,7 @@ pub struct SimulationManager {
 
 impl SimulationManager {
     pub fn new() -> Self {
-        let cohort = generate_mimic_cohort();
+        let cohort = SyntheticRepository.load_cohort();
         Self {
             inner: Mutex::new(SimulationState {
                 cohort,

@@ -3,6 +3,7 @@ mod clinical;
 mod data;
 mod engine;
 mod models;
+mod repository;
 
 use engine::SimulationManager;
 use models::{PatientCohortRecord, WardSimulationState};
