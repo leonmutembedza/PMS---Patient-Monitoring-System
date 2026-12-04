@@ -61,7 +61,8 @@ impl SimulationManager {
 
     pub fn snooze_alert(&self, alert_id: &str, minutes: i32) -> WardSimulationState {
         let mut state = self.inner.lock().unwrap();
-        let un_snooze_at = state.current_time_offset_min + minutes;
+        let safe_minutes = minutes.clamp(1, 60);
+        let un_snooze_at = state.current_time_offset_min + safe_minutes;
         state
             .snoozed_alerts
             .insert(alert_id.to_string(), un_snooze_at);
@@ -337,6 +338,18 @@ mod tests {
 
         let state = manager.scrub_time(2_000);
         assert_eq!(state.current_time_offset_min, 1_440);
+    }
+
+    #[test]
+    fn snooze_duration_is_bounded_to_safe_window() {
+        let manager = SimulationManager::new();
+        manager.snooze_alert("p-1001-news2", -10);
+        let state = manager.inner.lock().unwrap();
+        assert_eq!(state.snoozed_alerts["p-1001-news2"], 1);
+        drop(state);
+        manager.snooze_alert("p-1001-news2", 999);
+        let state = manager.inner.lock().unwrap();
+        assert_eq!(state.snoozed_alerts["p-1001-news2"], 60);
     }
 
     #[test]
