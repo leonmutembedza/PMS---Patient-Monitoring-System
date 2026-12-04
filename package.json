@@ -1,16 +1,20 @@
 {
-  "name": "tauri-app",
+  "name": "PMS - Patient Monitoring System",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "npm run test:dsp && npm run test:rust",
+    "test:dsp": "tsx test_dsp.ts",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --no-default-features",
     "preview": "vite preview",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
+    "@tauri-apps/cli-linux-x64-gnu": "^2.12.6",
     "@tauri-apps/plugin-opener": "^2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
@@ -26,6 +30,7 @@
     "recharts": "^3.11.0",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.19.3",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
   }

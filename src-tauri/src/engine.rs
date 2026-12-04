@@ -266,3 +266,46 @@ fn interp_opt(a: Option<f32>, b: Option<f32>, ratio: f32) -> Option<f32> {
         (None, None) => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_speed_and_scrub_are_clamped() {
+        let manager = SimulationManager::new();
+
+        let state = manager.set_playback(false, 99);
+        assert!(!state.is_playing);
+        assert_eq!(state.speed_multiplier, 10);
+
+        let state = manager.scrub_time(-10);
+        assert_eq!(state.current_time_offset_min, 0);
+
+        let state = manager.scrub_time(2_000);
+        assert_eq!(state.current_time_offset_min, 1_440);
+    }
+
+    #[test]
+    fn paused_simulation_does_not_advance() {
+        let manager = SimulationManager::new();
+        manager.set_playback(false, 1);
+
+        let before = manager.get_ward_state().current_time_offset_min;
+        let after = manager.tick(30).current_time_offset_min;
+
+        assert_eq!(before, 0);
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn running_simulation_advances_by_speed() {
+        let manager = SimulationManager::new();
+        manager.set_playback(true, 3);
+
+        let state = manager.tick(10);
+
+        assert_eq!(state.current_time_offset_min, 30);
+        assert!(!state.patients.is_empty());
+    }
+}

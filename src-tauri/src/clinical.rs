@@ -348,3 +348,58 @@ pub fn evaluate_confidence(vitals: &VitalSigns, staleness_minutes: i32) -> Strin
         "HIGH".to_string()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn normal_vitals() -> VitalSigns {
+        VitalSigns {
+            heart_rate: Some(70.0),
+            resp_rate: Some(16.0),
+            systolic_bp: Some(120.0),
+            diastolic_bp: Some(75.0),
+            mean_arterial_pressure: Some(90.0),
+            spo2: Some(98.0),
+            temp_c: Some(37.0),
+            on_supplemental_o2: false,
+            consciousness: "ALERT".to_string(),
+        }
+    }
+
+    #[test]
+    fn normal_vitals_have_low_news2_score() {
+        let score = calculate_news2(&normal_vitals());
+
+        assert_eq!(score.total, 0);
+        assert_eq!(score.risk_tier, "LOW");
+    }
+
+    #[test]
+    fn severe_vitals_trigger_high_risk() {
+        let vitals = VitalSigns {
+            heart_rate: Some(145.0),
+            resp_rate: Some(30.0),
+            systolic_bp: Some(80.0),
+            diastolic_bp: Some(45.0),
+            mean_arterial_pressure: Some(57.0),
+            spo2: Some(88.0),
+            temp_c: Some(39.5),
+            on_supplemental_o2: true,
+            consciousness: "UNRESPONSIVE".to_string(),
+        };
+
+        let score = calculate_news2(&vitals);
+
+        assert!(score.total >= 7);
+        assert_eq!(score.risk_tier, "HIGH");
+    }
+
+    #[test]
+    fn confidence_drops_for_missing_or_stale_vitals() {
+        let mut incomplete = normal_vitals();
+        incomplete.heart_rate = None;
+        assert_eq!(evaluate_confidence(&incomplete, 0), "MODERATE");
+        assert_eq!(evaluate_confidence(&normal_vitals(), 181), "UNRELIABLE");
+    }
+}
