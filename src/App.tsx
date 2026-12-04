@@ -18,7 +18,7 @@ import {
   UserSession,
 } from './types';
 
-function MonitoringApp({ session }: { session: UserSession }) {
+function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: () => void }) {
   const [simulationState, setSimulationState] = useState<WardSimulationState | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [cohorts, setCohorts] = useState<Record<string, PatientCohortRecord>>({});
@@ -439,6 +439,10 @@ function MonitoringApp({ session }: { session: UserSession }) {
       {session.permissions.includes('administration:manage') && (
         <button onClick={() => setIsAdminPanelOpen(true)} className="fixed right-3 top-2 z-[1100] border border-surface-border bg-surface-2 px-2 py-1 text-[10px] uppercase tracking-wide text-text-secondary hover:text-text-primary">Admin</button>
       )}
+      <div className="fixed right-3 top-9 z-[1100] flex items-center gap-2 text-[10px] text-text-secondary">
+        <span title={session.roles.join(', ')}>{session.display_name}</span>
+        <button onClick={onLogout} className="underline hover:text-text-primary">Sign out</button>
+      </div>
 
       {/* 2. Slim Fixed Top Status Bar */}
       <StatusBar
@@ -488,6 +492,7 @@ function MonitoringApp({ session }: { session: UserSession }) {
               selectedPatientId={selectedPatientId}
               onSelectPatient={(id) => setSelectedPatientId(id)}
               onAcknowledgeAlert={handleAcknowledge}
+              canAcknowledgeAlerts={session.permissions.includes('alerts:acknowledge')}
               isOverviewMode={isOverviewMode}
               vitalHistories={vitalHistories}
               departmentName={currentDeptMeta.fullName}
@@ -501,6 +506,7 @@ function MonitoringApp({ session }: { session: UserSession }) {
                 cohortRecord={selectedCohort}
                 onClose={() => setSelectedPatientId(null)}
                 onAcknowledgeAlert={handleAcknowledge}
+                canAcknowledgeAlerts={session.permissions.includes('alerts:acknowledge')}
                 onSnoozeAlert={handleSnooze}
                 auditTrail={auditTrail}
                 simulationMinute={simulationState?.current_time_offset_min || 0}
@@ -600,7 +606,7 @@ export function App() {
 
   if (checkingSession) return <div className="min-h-screen bg-surface-0" />;
   if (!session) return <AuthScreen onAuthenticated={setSession} />;
-  return <MonitoringApp session={session} />;
+  return <MonitoringApp session={session} onLogout={() => { invoke('logout').catch(console.error); setSession(null); }} />;
 }
 
 export default App;

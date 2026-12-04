@@ -17,6 +17,7 @@ interface PatientRowProps {
   isSelected: boolean;
   onSelect: () => void;
   onAcknowledgeAlert?: (alertId: string) => void;
+  canAcknowledgeAlerts?: boolean;
   vitalHistory?: {
     hr: (number | null)[];
     sbp: (number | null)[];
@@ -33,6 +34,7 @@ export const PatientRow: React.FC<PatientRowProps> = ({
   isSelected,
   onSelect,
   onAcknowledgeAlert,
+  canAcknowledgeAlerts = true,
   vitalHistory,
   isOverviewMode = false,
 }) => {
@@ -324,13 +326,14 @@ export const PatientRow: React.FC<PatientRowProps> = ({
         {topAlert ? (
           <div className="inline-flex items-center space-x-1">
             {!topAlert.acknowledged ? (
-              <button
+                <button
+                  disabled={!canAcknowledgeAlerts}
                 onClick={(e) => {
                   e.stopPropagation();
                   onAcknowledgeAlert?.(topAlert.id);
                 }}
                 className="px-2 py-0.5 rounded-[2px] bg-surface-2 hover:bg-surface-3 border border-surface-border text-text-primary text-[10px] font-mono font-medium hover:border-focus-ring transition"
-                title="Acknowledge alert (Shortcut: A)"
+                  title={canAcknowledgeAlerts ? 'Acknowledge alert (Shortcut: A)' : 'Requires alerts:acknowledge permission'}
               >
                 Ack
               </button>

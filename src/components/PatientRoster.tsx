@@ -8,6 +8,7 @@ interface PatientRosterProps {
   selectedPatientId: string | null;
   onSelectPatient: (patientId: string) => void;
   onAcknowledgeAlert: (alertId: string) => void;
+  canAcknowledgeAlerts?: boolean;
   isOverviewMode?: boolean;
   vitalHistories?: Record<string, {
     hr: (number | null)[];
@@ -25,6 +26,7 @@ export const PatientRoster: React.FC<PatientRosterProps> = ({
   selectedPatientId,
   onSelectPatient,
   onAcknowledgeAlert,
+  canAcknowledgeAlerts = true,
   isOverviewMode = false,
   vitalHistories = {},
   departmentName = 'Intensive Care Unit (ICU)',
@@ -87,6 +89,7 @@ export const PatientRoster: React.FC<PatientRosterProps> = ({
               isSelected={patient.id === selectedPatientId}
               onSelect={() => onSelectPatient(patient.id)}
               onAcknowledgeAlert={onAcknowledgeAlert}
+              canAcknowledgeAlerts={canAcknowledgeAlerts}
               vitalHistory={vitalHistories[patient.id]}
               isOverviewMode={isOverviewMode}
             />

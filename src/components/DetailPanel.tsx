@@ -30,6 +30,7 @@ interface DetailPanelProps {
   cohortRecord: PatientCohortRecord | null;
   onClose: () => void;
   onAcknowledgeAlert: (alertId: string) => void;
+  canAcknowledgeAlerts?: boolean;
   onSnoozeAlert: (alertId: string, minutes: number) => void;
   auditTrail: Record<string, { role: string; time: string }>;
   simulationMinute?: number;
@@ -42,6 +43,7 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({
   cohortRecord,
   onClose,
   onAcknowledgeAlert,
+  canAcknowledgeAlerts = true,
   onSnoozeAlert,
   auditTrail,
   simulationMinute = 0,
@@ -214,8 +216,10 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({
                   <div className="flex items-center space-x-1 shrink-0 font-mono">
                     {!alert.acknowledged ? (
                       <button
+                        disabled={!canAcknowledgeAlerts}
                         onClick={() => onAcknowledgeAlert(alert.id)}
-                        className="px-2 py-0.5 bg-surface-3 hover:bg-surface-4 text-text-primary rounded-[2px] border border-surface-border text-[10px] font-bold transition"
+                        title={canAcknowledgeAlerts ? 'Acknowledge alert' : 'Requires alerts:acknowledge permission'}
+                        className="px-2 py-0.5 bg-surface-3 hover:bg-surface-4 text-text-primary rounded-[2px] border border-surface-border text-[10px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         Acknowledge
                       </button>
