@@ -13,6 +13,21 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use auth::{AuthError, AuthStore, UserSession};
 
+fn require_permission(
+    auth: &State<'_, Arc<Mutex<AuthStore>>>,
+    resource: &str,
+    action: &str,
+) -> Result<(), String> {
+    let store = auth
+        .lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?;
+    if store.has_permission(resource, action) {
+        Ok(())
+    } else {
+        Err(format!("permission denied: {resource}:{action}"))
+    }
+}
+
 #[tauri::command]
 fn bootstrap_admin(
     username: String,
@@ -68,17 +83,23 @@ fn has_permission(
 
 // Tauri IPC Commands
 #[tauri::command]
-fn get_ward_state(sim: State<'_, Arc<SimulationManager>>) -> WardSimulationState {
-    sim.get_ward_state()
+fn get_ward_state(
+    sim: State<'_, Arc<SimulationManager>>,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<WardSimulationState, String> {
+    require_permission(&auth, "patients", "read")?;
+    Ok(sim.get_ward_state())
 }
 
 #[tauri::command]
 fn get_patient_details(
     patient_id: String,
     sim: State<'_, Arc<SimulationManager>>,
-) -> Option<PatientCohortRecord> {
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<Option<PatientCohortRecord>, String> {
+    require_permission(&auth, "patients", "read")?;
     let state = sim.inner.lock().unwrap();
-    state.cohort.iter().find(|p| p.id == patient_id).cloned()
+    Ok(state.cohort.iter().find(|p| p.id == patient_id).cloned())
 }
 
 #[tauri::command]
@@ -86,21 +107,30 @@ fn set_playback(
     is_playing: bool,
     speed: i32,
     sim: State<'_, Arc<SimulationManager>>,
-) -> WardSimulationState {
-    sim.set_playback(is_playing, speed)
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<WardSimulationState, String> {
+    require_permission(&auth, "observations", "read")?;
+    Ok(sim.set_playback(is_playing, speed))
 }
 
 #[tauri::command]
-fn scrub_time(target_minute: i32, sim: State<'_, Arc<SimulationManager>>) -> WardSimulationState {
-    sim.scrub_time(target_minute)
+fn scrub_time(
+    target_minute: i32,
+    sim: State<'_, Arc<SimulationManager>>,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<WardSimulationState, String> {
+    require_permission(&auth, "observations", "read")?;
+    Ok(sim.scrub_time(target_minute))
 }
 
 #[tauri::command]
 fn acknowledge_alert(
     alert_id: String,
     sim: State<'_, Arc<SimulationManager>>,
-) -> WardSimulationState {
-    sim.acknowledge_alert(&alert_id)
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<WardSimulationState, String> {
+    require_permission(&auth, "alerts", "acknowledge")?;
+    Ok(sim.acknowledge_alert(&alert_id))
 }
 
 #[tauri::command]
@@ -108,16 +138,20 @@ fn snooze_alert(
     alert_id: String,
     minutes: i32,
     sim: State<'_, Arc<SimulationManager>>,
-) -> WardSimulationState {
-    sim.snooze_alert(&alert_id, minutes)
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<WardSimulationState, String> {
+    require_permission(&auth, "alerts", "acknowledge")?;
+    Ok(sim.snooze_alert(&alert_id, minutes))
 }
 
 #[tauri::command]
 fn simulation_tick(
     delta_minutes: i32,
     sim: State<'_, Arc<SimulationManager>>,
-) -> WardSimulationState {
-    sim.tick(delta_minutes)
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<WardSimulationState, String> {
+    require_permission(&auth, "observations", "read")?;
+    Ok(sim.tick(delta_minutes))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
