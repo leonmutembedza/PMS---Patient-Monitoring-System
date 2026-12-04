@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use auth::{AuthError, AuthStore, UserSession};
+use auth::{AuthError, AuthStore, UserSession, UserSummary};
 
 fn require_permission(
     auth: &State<'_, Arc<Mutex<AuthStore>>>,
@@ -79,6 +79,43 @@ fn has_permission(
         .lock()
         .map_err(|_| "authentication state is unavailable".to_string())?
         .has_permission(&resource, &action))
+}
+
+#[tauri::command]
+fn list_users(auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<Vec<UserSummary>, String> {
+    require_permission(&auth, "administration", "manage")?;
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .list_users()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_user(
+    username: String,
+    password: String,
+    display_name: String,
+    role: String,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<UserSummary, String> {
+    require_permission(&auth, "administration", "manage")?;
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .create_user(&username, &password, &display_name, &role)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_user_role(
+    user_id: String,
+    role: String,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<(), String> {
+    require_permission(&auth, "administration", "manage")?;
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .set_user_role(&user_id, &role)
+        .map_err(|error| error.to_string())
 }
 
 // Tauri IPC Commands
@@ -188,6 +225,9 @@ pub fn run() {
             logout,
             get_current_user,
             has_permission,
+            list_users,
+            create_user,
+            set_user_role,
             get_ward_state,
             get_patient_details,
             set_playback,

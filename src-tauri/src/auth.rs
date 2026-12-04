@@ -25,6 +25,10 @@ pub enum AuthError {
     MissingCredentials,
     #[error("password must be at least 12 characters")]
     WeakPassword,
+    #[error("username is already in use")]
+    DuplicateUsername,
+    #[error("unknown role")]
+    UnknownRole,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +38,15 @@ pub struct UserSession {
     pub display_name: String,
     pub roles: Vec<String>,
     pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserSummary {
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub status: String,
+    pub roles: Vec<String>,
 }
 
 pub struct AuthStore {
@@ -250,6 +263,108 @@ impl AuthStore {
         })
     }
 
+    pub fn create_user(
+        &self,
+        username: &str,
+        password: &str,
+        display_name: &str,
+        role: &str,
+    ) -> Result<UserSummary, AuthError> {
+        if username.trim().is_empty() || display_name.trim().is_empty() {
+            return Err(AuthError::MissingCredentials);
+        }
+        if password.chars().count() < 12 {
+            return Err(AuthError::WeakPassword);
+        }
+        let role_id: String = self
+            .connection
+            .query_row(
+                "SELECT id FROM roles WHERE name = ?1",
+                params![role.to_uppercase()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(AuthError::UnknownRole)?;
+        let user_id = Uuid::new_v4().to_string();
+        self.connection.execute(
+            "INSERT INTO users(id, username, display_name, password_hash, created_at) VALUES (?1, ?2, ?3, ?4, datetime('now'))",
+            params![user_id, username.trim(), display_name.trim(), hash_password(password)?],
+        ).map_err(|error| if matches!(error, rusqlite::Error::SqliteFailure(_, _)) { AuthError::DuplicateUsername } else { AuthError::Database(error) })?;
+        self.connection.execute(
+            "INSERT INTO user_roles(user_id, role_id) VALUES (?1, ?2)",
+            params![user_id, role_id],
+        )?;
+        self.record_audit(
+            self.current_session
+                .as_ref()
+                .map(|session| session.user_id.as_str()),
+            "CREATE_USER",
+            Some("users"),
+            Some(&user_id),
+        )?;
+        Ok(UserSummary {
+            user_id,
+            username: username.trim().to_string(),
+            display_name: display_name.trim().to_string(),
+            status: "ACTIVE".to_string(),
+            roles: vec![role.to_uppercase()],
+        })
+    }
+
+    pub fn list_users(&self) -> Result<Vec<UserSummary>, AuthError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, username, display_name, status FROM users ORDER BY username")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (user_id, username, display_name, status) = row?;
+            Ok(UserSummary {
+                roles: self.user_roles(&user_id)?,
+                user_id,
+                username,
+                display_name,
+                status,
+            })
+        })
+        .collect()
+    }
+
+    pub fn set_user_role(&self, user_id: &str, role: &str) -> Result<(), AuthError> {
+        let role_id: String = self
+            .connection
+            .query_row(
+                "SELECT id FROM roles WHERE name = ?1",
+                params![role.to_uppercase()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(AuthError::UnknownRole)?;
+        self.connection.execute(
+            "DELETE FROM user_roles WHERE user_id = ?1",
+            params![user_id],
+        )?;
+        self.connection.execute(
+            "INSERT INTO user_roles(user_id, role_id) VALUES (?1, ?2)",
+            params![user_id, role_id],
+        )?;
+        self.record_audit(
+            self.current_session
+                .as_ref()
+                .map(|session| session.user_id.as_str()),
+            "SET_USER_ROLE",
+            Some("users"),
+            Some(user_id),
+        )?;
+        Ok(())
+    }
+
     fn user_roles(&self, user_id: &str) -> Result<Vec<String>, AuthError> {
         let mut statement = self.connection.prepare("SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id = r.id WHERE ur.user_id = ?1")?;
         Ok(statement
@@ -319,5 +434,30 @@ mod tests {
             store.login("admin", "wrong password"),
             Err(AuthError::InvalidCredentials)
         ));
+    }
+
+    #[test]
+    fn administrators_can_create_and_assign_users() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store
+            .bootstrap_admin("admin", "correct horse battery", "Admin")
+            .unwrap();
+        store.login("admin", "correct horse battery").unwrap();
+        let user = store
+            .create_user("nurse", "another secure password", "Nurse", "CLINICIAN")
+            .unwrap();
+        assert_eq!(user.roles, vec!["CLINICIAN"]);
+        assert_eq!(store.list_users().unwrap().len(), 2);
+        store.set_user_role(&user.user_id, "ADMIN").unwrap();
+        assert_eq!(
+            store
+                .list_users()
+                .unwrap()
+                .iter()
+                .find(|item| item.user_id == user.user_id)
+                .unwrap()
+                .roles,
+            vec!["ADMIN"]
+        );
     }
 }
