@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, type FormEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { StatusBar } from './components/StatusBar';
@@ -14,9 +14,10 @@ import {
   PatientSummary,
   PatientCohortRecord,
   DepartmentId,
+  UserSession,
 } from './types';
 
-export function App() {
+function MonitoringApp() {
   const [simulationState, setSimulationState] = useState<WardSimulationState | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [cohorts, setCohorts] = useState<Record<string, PatientCohortRecord>>({});
@@ -518,6 +519,82 @@ export function App() {
       />
     </div>
   );
+}
+
+function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: UserSession) => void }) {
+  const [username, setUsername] = useState('admin');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('System Administrator');
+  const [isBootstrap, setIsBootstrap] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      if (isBootstrap) {
+        await invoke('bootstrap_admin', { username, password, displayName });
+      }
+      const session = await invoke<UserSession>('login', { username, password });
+      onAuthenticated(session);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-surface-0 px-4">
+      <form onSubmit={submit} className="w-full max-w-md border border-surface-border bg-surface-1 p-6 shadow-xl">
+        <p className="text-xs uppercase tracking-[0.2em] text-alarm-low mb-2">Patient Monitoring System</p>
+        <h1 className="text-2xl font-semibold text-text-primary mb-2">Secure workstation access</h1>
+        <p className="text-sm text-text-secondary mb-6">
+          Sign in with an authorized clinical account. The local database is stored in the application data directory.
+        </p>
+        {isBootstrap && (
+          <label className="block text-sm text-text-secondary mb-4">
+            Display name
+            <input className="mt-1 w-full border border-surface-border bg-surface-0 p-2 text-text-primary" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
+          </label>
+        )}
+        <label className="block text-sm text-text-secondary mb-4">
+          Username
+          <input className="mt-1 w-full border border-surface-border bg-surface-0 p-2 text-text-primary" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
+        </label>
+        <label className="block text-sm text-text-secondary mb-4">
+          Password
+          <input type="password" minLength={12} className="mt-1 w-full border border-surface-border bg-surface-0 p-2 text-text-primary" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          <span className="text-xs text-text-muted">Minimum 12 characters.</span>
+        </label>
+        {error && <p className="border border-alarm-high bg-alarm-high-surface p-2 mb-4 text-sm text-alarm-high">{error}</p>}
+        <button disabled={busy} className="w-full bg-alarm-low px-4 py-2 font-semibold text-white disabled:opacity-50" type="submit">
+          {busy ? 'Authenticating…' : isBootstrap ? 'Create administrator and sign in' : 'Sign in'}
+        </button>
+        <button type="button" className="mt-4 w-full text-sm text-text-secondary underline" onClick={() => { setIsBootstrap((value) => !value); setError(null); }}>
+          {isBootstrap ? 'I already have an account' : 'First launch? Create the administrator account'}
+        </button>
+      </form>
+    </main>
+  );
+}
+
+export function App() {
+  const [session, setSession] = useState<UserSession | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    invoke<UserSession | null>('get_current_user')
+      .then(setSession)
+      .catch(() => setSession(null))
+      .finally(() => setCheckingSession(false));
+  }, []);
+
+  if (checkingSession) return <div className="min-h-screen bg-surface-0" />;
+  if (!session) return <AuthScreen onAuthenticated={setSession} />;
+  return <MonitoringApp />;
 }
 
 export default App;

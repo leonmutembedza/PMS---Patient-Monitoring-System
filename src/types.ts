@@ -110,6 +110,14 @@ export interface WardSimulationState {
   total_warning_alerts: number;
 }
 
+export interface UserSession {
+  user_id: string;
+  username: string;
+  display_name: string;
+  roles: string[];
+  permissions: string[];
+}
+
 export interface PatientCohortRecord {
   id: string;
   bed: string;
