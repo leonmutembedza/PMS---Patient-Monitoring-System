@@ -126,6 +126,15 @@ export interface UserSummary {
   roles: string[];
 }
 
+export interface AuditEvent {
+  id: string;
+  actor_user_id: string | null;
+  action: string;
+  resource_type: string | null;
+  resource_id: string | null;
+  created_at: string;
+}
+
 export interface PatientCohortRecord {
   id: string;
   bed: string;

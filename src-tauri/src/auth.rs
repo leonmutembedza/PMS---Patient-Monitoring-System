@@ -53,6 +53,16 @@ pub struct UserSummary {
     pub roles: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditEvent {
+    pub id: String,
+    pub actor_user_id: Option<String>,
+    pub action: String,
+    pub resource_type: Option<String>,
+    pub resource_id: Option<String>,
+    pub created_at: String,
+}
+
 pub struct AuthStore {
     connection: Connection,
     current_session: Option<UserSession>,
@@ -374,6 +384,35 @@ impl AuthStore {
             Some(user_id),
         )?;
         Ok(())
+    }
+
+    pub fn list_audit_events(&self, limit: u32) -> Result<Vec<AuditEvent>, AuthError> {
+        let capped_limit = limit.clamp(1, 500);
+        let mut statement = self.connection.prepare("SELECT id, actor_user_id, action, resource_type, resource_id, created_at FROM audit_events ORDER BY created_at DESC, rowid DESC LIMIT ?1")?;
+        let rows = statement.query_map(params![capped_limit], |row| {
+            Ok(AuditEvent {
+                id: row.get(0)?,
+                actor_user_id: row.get(1)?,
+                action: row.get(2)?,
+                resource_type: row.get(3)?,
+                resource_id: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AuthError::from)
+    }
+
+    pub fn record_security_event(
+        &self,
+        action: &str,
+        resource: &str,
+        detail: &str,
+    ) -> Result<(), AuthError> {
+        let actor = self
+            .current_session
+            .as_ref()
+            .map(|session| session.user_id.as_str());
+        self.record_audit(actor, action, Some(resource), Some(detail))
     }
 
     fn user_roles(&self, user_id: &str) -> Result<Vec<String>, AuthError> {

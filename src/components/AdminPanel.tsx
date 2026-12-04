@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { X } from 'lucide-react';
-import { UserSummary } from '../types';
+import { AuditEvent, UserSummary } from '../types';
 
 interface AdminPanelProps { onClose: () => void; }
 
 export function AdminPanel({ onClose }: AdminPanelProps) {
   const [users, setUsers] = useState<UserSummary[]>([]);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [showAudit, setShowAudit] = useState(false);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
@@ -19,6 +21,7 @@ export function AdminPanel({ onClose }: AdminPanelProps) {
     catch (reason) { setError(String(reason)); }
   };
   useEffect(() => { void refresh(); }, []);
+  const refreshAudit = async () => { try { setAuditEvents(await invoke<AuditEvent[]>('list_audit_events', { limit: 100 })); } catch (reason) { setError(String(reason)); } };
 
   const create = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError(null);
@@ -53,6 +56,8 @@ export function AdminPanel({ onClose }: AdminPanelProps) {
         <div className="grid grid-cols-[1fr_1fr_1fr_8rem] gap-3 bg-surface-2 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-text-secondary"><span>User</span><span>Display name</span><span>Status</span><span>Role</span></div>
         {users.map((user) => <div key={user.user_id} className="grid grid-cols-[1fr_1fr_1fr_8rem] items-center gap-3 border-t border-surface-border px-3 py-2 text-sm"><span>{user.username}</span><span>{user.display_name}</span><span className="text-text-secondary">{user.status}</span><select value={user.roles[0] ?? 'CLINICIAN'} onChange={(e) => void changeRole(user.user_id, e.target.value)} className="border border-surface-border bg-surface-0 p-1 text-xs"><option>CLINICIAN</option><option>ADMIN</option></select></div>)}
       </div>
+      <button onClick={() => { setShowAudit((value) => !value); if (!showAudit) void refreshAudit(); }} className="mt-5 text-sm text-alarm-low underline">{showAudit ? 'Hide audit log' : 'View audit log'}</button>
+      {showAudit && <div className="mt-2 max-h-56 overflow-auto border border-surface-border text-xs">{auditEvents.map((event) => <div key={event.id} className="grid grid-cols-[10rem_1fr_1fr] gap-3 border-b border-surface-border px-3 py-2"><span className="text-text-muted">{event.created_at}</span><span className="font-mono">{event.action}</span><span>{event.resource_type ?? 'system'}{event.resource_id ? ` / ${event.resource_id}` : ''}</span></div>)}</div>}
     </section>
   </div>;
 }

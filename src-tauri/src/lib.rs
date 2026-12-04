@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use auth::{AuthError, AuthStore, UserSession, UserSummary};
+use auth::{AuditEvent, AuthError, AuthStore, UserSession, UserSummary};
 
 fn require_permission(
     auth: &State<'_, Arc<Mutex<AuthStore>>>,
@@ -24,6 +24,7 @@ fn require_permission(
     if store.has_permission(resource, action) {
         Ok(())
     } else {
+        let _ = store.record_security_event("AUTHORIZATION_DENIED", resource, action);
         Err(format!("permission denied: {resource}:{action}"))
     }
 }
@@ -115,6 +116,18 @@ fn set_user_role(
     auth.lock()
         .map_err(|_| "authentication state is unavailable".to_string())?
         .set_user_role(&user_id, &role)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_audit_events(
+    limit: u32,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<Vec<AuditEvent>, String> {
+    require_permission(&auth, "audit", "read")?;
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .list_audit_events(limit)
         .map_err(|error| error.to_string())
 }
 
@@ -228,6 +241,7 @@ pub fn run() {
             list_users,
             create_user,
             set_user_role,
+            list_audit_events,
             get_ward_state,
             get_patient_details,
             set_playback,
