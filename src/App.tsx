@@ -8,6 +8,7 @@ import { DetailPanel } from './components/DetailPanel';
 import { Sidebar, DEPARTMENTS } from './components/Sidebar';
 import { MenuBar, MenuCategoryConfig } from './components/MenuBar';
 import { MenuDialogs } from './components/MenuDialogs';
+import { AdminPanel } from './components/AdminPanel';
 import { buildApplicationMenus } from './services/menuCommandRegistry';
 import {
   WardSimulationState,
@@ -17,7 +18,7 @@ import {
   UserSession,
 } from './types';
 
-function MonitoringApp() {
+function MonitoringApp({ session }: { session: UserSession }) {
   const [simulationState, setSimulationState] = useState<WardSimulationState | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [cohorts, setCohorts] = useState<Record<string, PatientCohortRecord>>({});
@@ -29,6 +30,7 @@ function MonitoringApp() {
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [activeDialog, setActiveDialog] = useState<string | null>(null);
   const [interfaceScale, setInterfaceScale] = useState<number>(1);
+  const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
 
   // PMS: Left-Hand Collapsible Department Navigation State
   const [selectedDepartment, setSelectedDepartment] = useState<DepartmentId>('ICU');
@@ -434,6 +436,9 @@ function MonitoringApp() {
         activeMenuId={activeMenuId}
         onOpenMenu={(id) => setActiveMenuId(id)}
       />
+      {session.permissions.includes('administration:manage') && (
+        <button onClick={() => setIsAdminPanelOpen(true)} className="fixed right-3 top-2 z-[1100] border border-surface-border bg-surface-2 px-2 py-1 text-[10px] uppercase tracking-wide text-text-secondary hover:text-text-primary">Admin</button>
+      )}
 
       {/* 2. Slim Fixed Top Status Bar */}
       <StatusBar
@@ -517,6 +522,7 @@ function MonitoringApp() {
         departmentStats={departmentCounts[selectedDepartment]}
         auditTrail={auditTrail}
       />
+      {isAdminPanelOpen && <AdminPanel onClose={() => setIsAdminPanelOpen(false)} />}
     </div>
   );
 }
@@ -594,7 +600,7 @@ export function App() {
 
   if (checkingSession) return <div className="min-h-screen bg-surface-0" />;
   if (!session) return <AuthScreen onAuthenticated={setSession} />;
-  return <MonitoringApp />;
+  return <MonitoringApp session={session} />;
 }
 
 export default App;

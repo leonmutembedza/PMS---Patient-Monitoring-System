@@ -118,6 +118,14 @@ export interface UserSession {
   permissions: string[];
 }
 
+export interface UserSummary {
+  user_id: string;
+  username: string;
+  display_name: string;
+  status: string;
+  roles: string[];
+}
+
 export interface PatientCohortRecord {
   id: string;
   bed: string;
