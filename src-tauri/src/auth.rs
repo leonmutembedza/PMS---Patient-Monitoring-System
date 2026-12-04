@@ -6,6 +6,7 @@ use rand_core::OsRng;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -33,11 +34,14 @@ pub enum AuthError {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserSession {
+    pub session_id: String,
     pub user_id: String,
     pub username: String,
     pub display_name: String,
     pub roles: Vec<String>,
     pub permissions: Vec<String>,
+    pub issued_at: u64,
+    pub expires_at: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -222,11 +226,14 @@ impl AuthStore {
         let roles = self.user_roles(&row.0)?;
         let permissions = self.user_permissions(&row.0)?;
         let session = UserSession {
+            session_id: Uuid::new_v4().to_string(),
             user_id: row.0.clone(),
             username: row.1,
             display_name: row.2,
             roles,
             permissions,
+            issued_at: now_epoch_seconds(),
+            expires_at: now_epoch_seconds() + 8 * 60 * 60,
         };
         self.record_audit(
             Some(&session.user_id),
@@ -251,15 +258,19 @@ impl AuthStore {
     }
 
     pub fn current_session(&self) -> Option<UserSession> {
-        self.current_session.clone()
+        self.current_session
+            .as_ref()
+            .filter(|session| !session_is_expired(session))
+            .cloned()
     }
 
     pub fn has_permission(&self, resource: &str, action: &str) -> bool {
         self.current_session.as_ref().is_some_and(|session| {
-            session
-                .permissions
-                .iter()
-                .any(|permission| permission == &format!("{resource}:{action}"))
+            !session_is_expired(session)
+                && session
+                    .permissions
+                    .iter()
+                    .any(|permission| permission == &format!("{resource}:{action}"))
         })
     }
 
@@ -394,6 +405,17 @@ impl AuthStore {
     }
 }
 
+fn now_epoch_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn session_is_expired(session: &UserSession) -> bool {
+    now_epoch_seconds() >= session.expires_at
+}
+
 fn hash_password(password: &str) -> Result<String, AuthError> {
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
@@ -413,6 +435,8 @@ mod tests {
             .bootstrap_admin("admin", "correct horse battery", "System Administrator")
             .unwrap();
         let session = store.login("admin", "correct horse battery").unwrap();
+        assert!(session.expires_at > session.issued_at);
+        assert!(!session.session_id.is_empty());
         assert_eq!(session.username, "admin");
         assert!(store.has_permission("patients", "read"));
         assert!(store.has_permission("administration", "manage"));
@@ -459,5 +483,18 @@ mod tests {
                 .roles,
             vec!["ADMIN"]
         );
+    }
+
+    #[test]
+    fn expired_sessions_fail_closed() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store
+            .bootstrap_admin("admin", "correct horse battery", "Admin")
+            .unwrap();
+        let mut session = store.login("admin", "correct horse battery").unwrap();
+        session.expires_at = 0;
+        store.current_session = Some(session);
+        assert!(store.current_session().is_none());
+        assert!(!store.has_permission("patients", "read"));
     }
 }
