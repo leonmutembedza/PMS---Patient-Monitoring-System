@@ -36,6 +36,7 @@ const icons: Record<DepartmentId, ComponentType<{ className?: string }>> = {
 };
 
 interface DepartmentSidebarProps {
+  departments: typeof DEPARTMENTS;
   patients: Patient[];
   selected: DepartmentId;
   onSelect: (department: DepartmentId) => void;
@@ -43,7 +44,7 @@ interface DepartmentSidebarProps {
   onToggle: () => void;
 }
 
-export function Sidebar({ patients, selected, onSelect, collapsed, onToggle }: DepartmentSidebarProps) {
+export function Sidebar({ departments, patients, selected, onSelect, collapsed, onToggle }: DepartmentSidebarProps) {
   return (
     <aside className={`hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 lg:flex ${collapsed ? "w-[68px]" : "w-[184px]"}`}>
       <div className={`flex h-14 shrink-0 items-center border-b border-sidebar-border ${collapsed ? "justify-center px-2" : "justify-between px-4"}`}>
@@ -59,7 +60,7 @@ export function Sidebar({ patients, selected, onSelect, collapsed, onToggle }: D
       </div>
 
       <nav className="flex-1 space-y-1.5 overflow-y-auto px-3 py-4" aria-label="Hospital departments">
-        {DEPARTMENTS.map((department) => {
+        {departments.map((department) => {
           const departmentPatients = patients.filter((patient) => (patient.department || "ICU") === department.id);
           const critical = departmentPatients.filter((patient) => getRiskLevel(patient.current_snapshot.news2.total) === "high").length;
           const Icon = icons[department.id];

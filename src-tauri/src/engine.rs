@@ -197,6 +197,7 @@ fn build_ward_summary(state: &SimulationState) -> WardSimulationState {
         current_time_offset_min: curr_min,
         is_playing: state.is_playing,
         speed_multiplier: state.speed_multiplier,
+        allowed_departments: Vec::new(),
         patients,
         total_critical_alerts: total_crit,
         total_warning_alerts: total_warn,

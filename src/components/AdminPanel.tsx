@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeft, Plus, Search, Users, X, Trash2 } from 'lucide-react';
-import { AuditEvent, UserSummary } from '../types';
+import { DEPARTMENTS } from './Sidebar';
+import type { AuditEvent, DepartmentId, UserSummary } from '../types';
 
 interface AdminPanelProps { currentUserId: string; onClose: () => void; }
 
@@ -13,8 +14,11 @@ export function AdminPanel({ currentUserId, onClose }: AdminPanelProps) {
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [accountToDelete, setAccountToDelete] = useState<UserSummary | null>(null);
+  const [departmentUser, setDepartmentUser] = useState<UserSummary | null>(null);
+  const [departmentDraft, setDepartmentDraft] = useState<DepartmentId[]>([]);
+  const [newDepartments, setNewDepartments] = useState<DepartmentId[]>(['ICU']);
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('CLINICIAN');
+  const [role, setRole] = useState('NURSE');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -28,8 +32,14 @@ export function AdminPanel({ currentUserId, onClose }: AdminPanelProps) {
   const create = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError(null);
     try {
-      await invoke('create_user', { username, password, role });
+      await invoke('create_user', {
+        username,
+        password,
+        role,
+        departments: role === 'ADMIN' ? DEPARTMENTS.map(item => item.id) : newDepartments,
+      });
       setUsername(''); setPassword(''); setAdding(false);
+      setRole('NURSE'); setNewDepartments(['ICU']);
       await refresh();
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
@@ -41,6 +51,27 @@ export function AdminPanel({ currentUserId, onClose }: AdminPanelProps) {
       await invoke('set_user_role', { userId, role: nextRole });
       await refresh();
     } catch (reason) { setError(String(reason)); }
+  };
+
+  const openDepartments = (user: UserSummary) => {
+    setDepartmentUser(user);
+    setDepartmentDraft(user.departments);
+    setError(null);
+  };
+
+  const saveDepartments = async () => {
+    if (!departmentUser || departmentDraft.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke('set_user_departments', {
+        userId: departmentUser.user_id,
+        departments: departmentDraft,
+      });
+      setDepartmentUser(null);
+      await refresh();
+    } catch (reason) { setError(String(reason)); }
+    finally { setBusy(false); }
   };
 
   const deleteAccount = async () => {
@@ -74,12 +105,13 @@ export function AdminPanel({ currentUserId, onClose }: AdminPanelProps) {
       </div>
       {error && <p role="alert" className="mt-4 border border-critical/20 bg-critical-soft p-3 text-sm text-critical">{error}</p>}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[650px] text-left text-sm">
-          <thead className="border-b border-border bg-surface-subtle text-xs text-muted-foreground"><tr><th className="px-4 py-3 font-medium">Staff member</th><th className="px-4 py-3 font-medium">Medical role</th><th className="px-4 py-3 font-medium">Status</th><th className="w-16 px-4 py-3"/></tr></thead>
+        <table className="w-full min-w-[820px] text-left text-sm">
+          <thead className="border-b border-border bg-surface-subtle text-xs text-muted-foreground"><tr><th className="px-4 py-3 font-medium">Staff member</th><th className="px-4 py-3 font-medium">Medical role</th><th className="px-4 py-3 font-medium">Departments</th><th className="px-4 py-3 font-medium">Status</th><th className="w-16 px-4 py-3"/></tr></thead>
           <tbody>{filteredUsers.map(user => {
             return <tr key={user.user_id} className="border-b border-border">
               <td className="px-4 py-5"><p className="font-medium">{user.display_name}</p><p className="mt-1 text-xs text-muted-foreground">{user.username}</p></td>
               <td className="px-4"><select aria-label={`Change ${user.username} medical role`} value={user.roles[0] === 'CLINICIAN' ? 'DOCTOR' : user.roles[0] ?? 'DOCTOR'} onChange={event => void changeRole(user.user_id, event.target.value)} className="rounded-md border border-input bg-card px-2 py-1.5 text-sm"><option value="NURSE">Nurse</option><option value="DOCTOR">Doctor</option><option value="ADMIN">Administrator</option></select></td>
+              <td className="px-4"><div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">{user.roles.includes('ADMIN') ? 'All departments' : `${user.departments.length} selected`}</span><button type="button" disabled={user.roles.includes('ADMIN')} onClick={() => openDepartments(user)} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">Edit</button></div></td>
               <td className="px-4"><span className={user.status === 'ACTIVE' ? 'text-success' : 'text-warning'}>{user.status === 'ACTIVE' ? 'Active' : user.status}</span></td>
               <td className="px-4"><button type="button" disabled={user.user_id === currentUserId} title={user.user_id === currentUserId ? 'You cannot delete your own account' : 'Delete staff account'} aria-label={`Delete ${user.username}`} onClick={() => setAccountToDelete(user)} className="rounded-md p-2 text-muted-foreground hover:bg-critical-soft hover:text-critical disabled:cursor-not-allowed disabled:opacity-30"><Trash2 className="h-4 w-4"/></button></td>
             </tr>;
@@ -97,9 +129,20 @@ export function AdminPanel({ currentUserId, onClose }: AdminPanelProps) {
           <label className="block text-sm font-medium">Staff username<input autoComplete="username" className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3" required value={username} onChange={event => setUsername(event.target.value)}/></label>
           <label className="block text-sm font-medium">Temporary password<input autoComplete="new-password" type="password" minLength={12} className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3" required value={password} onChange={event => setPassword(event.target.value)}/></label>
           <label className="block text-sm font-medium">Medical role<select value={role} onChange={event => setRole(event.target.value)} className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3"><option value="NURSE">Nurse</option><option value="DOCTOR">Doctor</option><option value="ADMIN">Administrator</option></select></label>
+          {role !== 'ADMIN' && <fieldset className="rounded-md border border-border p-3"><legend className="px-1 text-sm font-medium">Departments this staff member can monitor</legend><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{DEPARTMENTS.map(department => <label key={department.id} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"><input type="checkbox" checked={newDepartments.includes(department.id)} onChange={event => setNewDepartments(current => event.target.checked ? [...current, department.id] : current.filter(id => id !== department.id))}/>{department.shortName}</label>)}</div></fieldset>}
           {error && <p role="alert" className="text-sm text-critical">{error}</p>}
-          <button disabled={busy} className="h-11 w-full rounded-md bg-primary font-medium text-primary-foreground disabled:opacity-50">{busy ? 'Creating?' : 'Create staff account'}</button>
+          {role !== 'ADMIN' && newDepartments.length === 0 && <p className="text-xs text-critical">Select at least one department.</p>}
+          <button disabled={busy || (role !== 'ADMIN' && newDepartments.length === 0)} className="h-11 w-full rounded-md bg-primary font-medium text-primary-foreground disabled:opacity-50">{busy ? 'Creating…' : 'Create staff account'}</button>
         </form>
+      </section>
+    </div>}
+    {departmentUser && <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-overlay p-4" onClick={() => !busy && setDepartmentUser(null)}>
+      <section role="dialog" aria-modal="true" aria-label={`Set departments for ${departmentUser.username}`} className="w-full max-w-lg rounded-lg border border-border bg-popover p-6 text-popover-foreground" onClick={event => event.stopPropagation()}>
+        <div className="flex items-start justify-between gap-4"><div><h2 className="text-lg font-semibold">Department access</h2><p className="mt-2 text-sm text-muted-foreground">Choose which departments {departmentUser.display_name} can monitor.</p></div><button type="button" disabled={busy} aria-label="Close dialog" onClick={() => setDepartmentUser(null)} className="rounded-md p-2 text-muted-foreground hover:bg-accent"><X className="h-4 w-4"/></button></div>
+        <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3">{DEPARTMENTS.map(department => <label key={department.id} className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"><input type="checkbox" checked={departmentDraft.includes(department.id)} onChange={event => setDepartmentDraft(current => event.target.checked ? [...current, department.id] : current.filter(id => id !== department.id))}/>{department.shortName}</label>)}</div>
+        {departmentDraft.length === 0 && <p className="mt-3 text-xs text-critical">Select at least one department.</p>}
+        {error && <p role="alert" className="mt-3 text-sm text-critical">{error}</p>}
+        <div className="mt-6 flex justify-end gap-3"><button type="button" disabled={busy} onClick={() => setDepartmentUser(null)} className="rounded-md border border-border px-4 py-2 text-sm">Cancel</button><button type="button" disabled={busy || departmentDraft.length === 0} onClick={() => void saveDepartments()} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{busy ? 'Saving…' : 'Save departments'}</button></div>
       </section>
     </div>}
     {accountToDelete && <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-overlay p-4" onClick={() => !busy && setAccountToDelete(null)}>

@@ -467,6 +467,11 @@ body:has(.liquid-glass) {
   isolation: isolate;
 }
 
+/* Keep the open patient detail drawer in front of the header search control. */
+.liquid-glass aside[aria-label^="Patient details for"] {
+  z-index: 130;
+}
+
 .liquid-glass [role="menu"],
 .liquid-glass [role="dialog"] {
   border-color: oklch(0.98 0.004 260 / 25%);

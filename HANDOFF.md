@@ -4,34 +4,44 @@ Updated: 2026-12-08
 
 ## Current work
 
-The user requested tests, commit, and push. The implementation and focused checks are complete. Verify the newest Git state before taking any follow-up action.
+The current request adds administrator-managed department access for staff. Implementation and checks are complete; changes for this request are uncommitted.
 
 ## Verified state
 
 - The feature work was based on `3e63045` (`feat: polish clinical dashboard experience`) on `main` / `origin/main`.
-- AI insights is a patient-data chat using OpenRouter model `nvidia/nemotron-3-ultra-550b-a55b:free`; the process reads `OPENROUTER_API_KEY`.
+- AI insights is a patient-data chat configured from the account dropdown's **AI settings**. It supports OpenRouter (live model catalog), OpenAI, Anthropic, and DeepSeek; provider-specific API keys are stored in the OS credential store.
 - The request includes current and historical snapshots, labs, NEWS2/SOFA estimates, contributing factors, diagnosis, department, active alerts, medication events, and recent chat turns. It omits name, record ID, bed, age, and gender. Keep it on synthetic data; never send real patient records.
 - Assistant responses render Markdown in `src/components/MarkdownMessage.tsx`.
 - The chat has suggested patient-data questions and preserves recent conversation context.
 - Acknowledged alerts disappear from the patient detail panel and acknowledged critical NEWS2 alerts leave the high-risk notification list.
 - The app opens to Overview. Global keyboard shortcuts ignore editable controls.
+- Administrators assign one or more departments to each non-admin staff account. New staff default to ICU; existing accounts migrate with access to all departments. Administrators retain all-department access.
+- Department grants are stored in the local auth database, included in sessions and staff summaries, and enforced on patient-state feeds, patient-detail reads, and alert actions. Feeds carry the current allowed-department list so the UI updates after a grant change.
+- Windows GitHub Actions linker failures were caused by `.cargo/config.toml` forcing `TMP` and `TEMP` to `.cargo/tmp` while clean runners did not create that directory. CI and release workflows now create it before Rust tooling runs, and `.cargo/tmp/` is gitignored.
 
 ## Checks already run
 
 - `npm.cmd run test:ui`: 8/8 passed.
 - `npm.cmd run build`: passed; Vite reported the existing large-chunk warning.
 - `cargo test --manifest-path src-tauri/Cargo.toml --no-default-features ai_insights::tests`: 5 passed.
+- Latest department-access check: `npm.cmd run test:ui` 8/8 passed, `npm.cmd run build` passed with the large-chunk warning, and `cargo test --manifest-path src-tauri/Cargo.toml --no-default-features` 24/24 passed.
+- The Windows workflow temp-directory change was checked by executing its PowerShell directory-creation command locally. GitHub Actions itself has not been rerun yet.
 - No live OpenRouter call was made and no API key was inspected.
 
-## Commit scope
+## Department access files changed in the current request
 
-Include reviewed source, tests, README, AGENTS.md, and this handoff. Exclude `lovable-ui-reference/` and `.cargo/tmp/`. Do not include generated build output or secrets. `src-tauri/src/auth.rs` contained formatting-only changes and has been restored.
+- `src-tauri/src/auth.rs`, `src-tauri/src/models.rs`, `src-tauri/src/engine.rs`, and `src-tauri/src/lib.rs`
+- `src/types.ts`, `src/App.tsx`, `src/components/Sidebar.tsx`, `src/components/AdminPanel.tsx`
+- `README.md`, `GLOSSARY.md`
+- `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitignore`
+
+Do not include `lovable-ui-reference/` or `.cargo/tmp/` in any future commit. Do not include generated build output or secrets.
 
 Graphify's cached report is stale, and the `graphify` CLI was unavailable on the last attempt. Verify current source directly. No `GLOSSARY.md` or ADR file was found.
 
 ## Git notes
 
-Check `git status`, `git log`, and the relation between `main` and `origin/main` before making further changes. This handoff is committed alongside the feature work.
+The prior feature commit is `6a8e8c8` (`feat: improve patient insights and alert handling`). Department-access changes are currently uncommitted. Check `git status`, `git log`, and `main` versus `origin/main` before making further changes.
 
 ## New chat
 

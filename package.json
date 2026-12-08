@@ -11,7 +11,7 @@
     "test:ui": "tsx test_ui_logic.ts",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --no-default-features",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "node scripts/tauri-with-disk-fallback.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

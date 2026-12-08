@@ -105,6 +105,7 @@ export interface WardSimulationState {
   current_time_offset_min: number;
   is_playing: boolean;
   speed_multiplier: number;
+  allowed_departments: DepartmentId[];
   patients: PatientSummary[];
   total_critical_alerts: number;
   total_warning_alerts: number;
@@ -116,6 +117,7 @@ export interface UserSession {
   display_name: string;
   roles: string[];
   permissions: string[];
+  departments: DepartmentId[];
 }
 
 export interface UserSummary {
@@ -124,6 +126,7 @@ export interface UserSummary {
   display_name: string;
   status: string;
   roles: string[];
+  departments: DepartmentId[];
 }
 
 export interface AuditEvent {

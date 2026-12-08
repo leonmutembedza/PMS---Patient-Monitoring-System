@@ -34,9 +34,69 @@ fn require_permission(
     }
 }
 
+fn current_departments(auth: &State<'_, Arc<Mutex<AuthStore>>>) -> Result<Vec<String>, String> {
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .current_session()
+        .map(|session| session.departments)
+        .ok_or_else(|| "authentication required".to_string())
+}
+
+fn filter_ward_state(
+    mut state: WardSimulationState,
+    departments: &[String],
+) -> WardSimulationState {
+    state.allowed_departments = departments.to_vec();
+    state
+        .patients
+        .retain(|patient| departments.iter().any(|department| department == &patient.department));
+    state.total_critical_alerts = state
+        .patients
+        .iter()
+        .flat_map(|patient| &patient.active_alerts)
+        .filter(|alert| alert.severity == "CRITICAL")
+        .count();
+    state.total_warning_alerts = state
+        .patients
+        .iter()
+        .flat_map(|patient| &patient.active_alerts)
+        .filter(|alert| alert.severity == "WARNING")
+        .count();
+    state
+}
+
+fn require_department_access(
+    auth: &State<'_, Arc<Mutex<AuthStore>>>,
+    department: &str,
+) -> Result<(), String> {
+    let store = auth
+        .lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?;
+    if store.has_department_access(department) {
+        Ok(())
+    } else {
+        Err(format!("department access denied: {department}"))
+    }
+}
+
+fn require_alert_access(
+    alert_id: &str,
+    sim: &State<'_, Arc<SimulationManager>>,
+    auth: &State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<(), String> {
+    let state = sim.get_ward_state();
+    let patient = state
+        .patients
+        .iter()
+        .find(|patient| patient.active_alerts.iter().any(|alert| alert.id == alert_id))
+        .ok_or_else(|| "alert is no longer active".to_string())?;
+    require_department_access(auth, &patient.department)
+}
+
 #[tauri::command]
 async fn generate_patient_insight(
     input: ai_insights::PatientInsightInput,
+    config: ai_insights::AiProviderConfig,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<String, String> {
     require_permission(&auth, "patients", "read")?;
@@ -45,10 +105,33 @@ async fn generate_patient_insight(
         .record_security_event(
             "AI_INSIGHT_REQUESTED",
             "external_ai",
-            "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free",
+            &format!("{}:{}", config.provider, config.model),
         )
         .map_err(|error| error.to_string())?;
-    ai_insights::generate_patient_insight(input).await
+    ai_insights::generate_patient_insight(input, config).await
+}
+
+#[tauri::command]
+fn save_ai_api_key(provider: String, api_key: String, auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<(), String> {
+    require_permission(&auth, "patients", "read")?;
+    ai_insights::save_api_key(provider, api_key)
+}
+
+#[tauri::command]
+fn clear_ai_api_key(provider: String, auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<(), String> {
+    require_permission(&auth, "patients", "read")?;
+    ai_insights::clear_api_key(provider)
+}
+
+#[tauri::command]
+fn has_ai_api_key(provider: String, auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<bool, String> {
+    require_permission(&auth, "patients", "read")?;
+    ai_insights::has_api_key(provider)
+}
+
+#[tauri::command]
+async fn list_openrouter_models() -> Result<Vec<ai_insights::OpenRouterModel>, String> {
+    ai_insights::list_openrouter_models().await
 }
 
 #[tauri::command]
@@ -118,12 +201,13 @@ fn create_user(
     username: String,
     password: String,
     role: String,
+    departments: Vec<String>,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<UserSummary, String> {
     require_permission(&auth, "administration", "manage")?;
     auth.lock()
         .map_err(|_| "authentication state is unavailable".to_string())?
-        .create_user(&username, &password, &role)
+        .create_user(&username, &password, &role, &departments)
         .map_err(|error| error.to_string())
 }
 
@@ -137,6 +221,21 @@ fn set_user_role(
     auth.lock()
         .map_err(|_| "authentication state is unavailable".to_string())?
         .set_user_role(&user_id, &role)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_user_departments(
+    user_id: String,
+    departments: Vec<String>,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<(), String> {
+    require_permission(&auth, "administration", "manage")?;
+    let mut store = auth
+        .lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?;
+    store
+        .set_user_departments(&user_id, &departments)
         .map_err(|error| error.to_string())
 }
 
@@ -168,7 +267,8 @@ fn get_ward_state(
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
     require_permission(&auth, "patients", "read")?;
-    Ok(sim.get_ward_state())
+    let departments = current_departments(&auth)?;
+    Ok(filter_ward_state(sim.get_ward_state(), &departments))
 }
 
 #[tauri::command]
@@ -178,8 +278,18 @@ fn get_patient_details(
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<Option<PatientCohortRecord>, String> {
     require_permission(&auth, "patients", "read")?;
-    let state = sim.inner.lock().unwrap();
-    Ok(state.cohort.iter().find(|p| p.id == patient_id).cloned())
+    let patient = sim
+        .inner
+        .lock()
+        .map_err(|_| "simulation state is unavailable".to_string())?
+        .cohort
+        .iter()
+        .find(|patient| patient.id == patient_id)
+        .cloned();
+    if let Some(patient) = &patient {
+        require_department_access(&auth, &patient.department)?;
+    }
+    Ok(patient)
 }
 
 #[tauri::command]
@@ -190,7 +300,8 @@ fn set_playback(
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
     require_permission(&auth, "observations", "read")?;
-    Ok(sim.set_playback(is_playing, speed))
+    let departments = current_departments(&auth)?;
+    Ok(filter_ward_state(sim.set_playback(is_playing, speed), &departments))
 }
 
 #[tauri::command]
@@ -200,7 +311,8 @@ fn scrub_time(
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
     require_permission(&auth, "observations", "read")?;
-    Ok(sim.scrub_time(target_minute))
+    let departments = current_departments(&auth)?;
+    Ok(filter_ward_state(sim.scrub_time(target_minute), &departments))
 }
 
 #[tauri::command]
@@ -210,7 +322,9 @@ fn acknowledge_alert(
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
     require_permission(&auth, "alerts", "acknowledge")?;
-    Ok(sim.acknowledge_alert(&alert_id))
+    require_alert_access(&alert_id, &sim, &auth)?;
+    let departments = current_departments(&auth)?;
+    Ok(filter_ward_state(sim.acknowledge_alert(&alert_id), &departments))
 }
 
 #[tauri::command]
@@ -221,7 +335,9 @@ fn snooze_alert(
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
     require_permission(&auth, "alerts", "acknowledge")?;
-    Ok(sim.snooze_alert(&alert_id, minutes))
+    require_alert_access(&alert_id, &sim, &auth)?;
+    let departments = current_departments(&auth)?;
+    Ok(filter_ward_state(sim.snooze_alert(&alert_id, minutes), &departments))
 }
 
 #[tauri::command]
@@ -231,7 +347,8 @@ fn simulation_tick(
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
     require_permission(&auth, "observations", "read")?;
-    Ok(sim.tick(delta_minutes))
+    let departments = current_departments(&auth)?;
+    Ok(filter_ward_state(sim.tick(delta_minutes), &departments))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -249,15 +366,25 @@ pub fn run() {
                 .map_err(|error| error.to_string())?;
             std::fs::create_dir_all(&app_data_dir).map_err(|error| error.to_string())?;
             let auth_db_path = app_data_dir.join("pms-auth.sqlite3");
-            let auth_store = AuthStore::open(auth_db_path).map_err(|error| error.to_string())?;
-            app.manage(Arc::new(Mutex::new(auth_store)));
+            let auth_store = Arc::new(Mutex::new(
+                AuthStore::open(auth_db_path).map_err(|error| error.to_string())?,
+            ));
+            app.manage(Arc::clone(&auth_store));
+            let auth_for_bg = Arc::clone(&auth_store);
             let handle: AppHandle = app.handle().clone();
             // Background real-time simulation tick thread (pushes state via window.emit every 1 sec)
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(1000));
                     let updated_state = sim_for_bg.tick(1);
-                    let _ = handle.emit("simulation-update", &updated_state);
+                    let departments = auth_for_bg
+                        .lock()
+                        .ok()
+                        .and_then(|store| store.current_session().map(|session| session.departments));
+                    if let Some(departments) = departments {
+                        let scoped_state = filter_ward_state(updated_state, &departments);
+                        let _ = handle.emit("simulation-update", &scoped_state);
+                    }
                 }
             });
             Ok(())
@@ -272,9 +399,14 @@ pub fn run() {
             list_users,
             create_user,
             set_user_role,
+            set_user_departments,
             delete_user,
             list_audit_events,
             generate_patient_insight,
+            save_ai_api_key,
+            clear_ai_api_key,
+            has_ai_api_key,
+            list_openrouter_models,
             get_ward_state,
             get_patient_details,
             set_playback,
@@ -285,4 +417,96 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod department_access_tests {
+    use super::*;
+    use models::{ContributingFactor, LabResults, News2Score, PatientSnapshot, VitalSigns};
+
+    fn patient(department: &str) -> PatientCohortRecord {
+        PatientCohortRecord {
+            id: format!("patient-{department}"),
+            bed: "01".into(),
+            name: "Synthetic patient".into(),
+            age: 50,
+            gender: "X".into(),
+            department: department.into(),
+            admission_diagnosis: "Synthetic diagnosis".into(),
+            baseline_trajectory: vec![PatientSnapshot {
+                time_offset_min: 0,
+                vitals: VitalSigns {
+                    heart_rate: Some(80.0),
+                    resp_rate: Some(16.0),
+                    systolic_bp: Some(120.0),
+                    diastolic_bp: Some(80.0),
+                    mean_arterial_pressure: Some(93.0),
+                    spo2: Some(98.0),
+                    temp_c: Some(37.0),
+                    on_supplemental_o2: false,
+                    consciousness: "ALERT".into(),
+                },
+                labs: LabResults {
+                    lactate: Some(1.0),
+                    wbc: Some(7.0),
+                    creatinine: Some(0.9),
+                    platelets: Some(200.0),
+                    bilirubin: Some(0.5),
+                    ph: Some(7.4),
+                },
+                news2: News2Score {
+                    total: 0,
+                    hr_score: 0,
+                    rr_score: 0,
+                    sbp_score: 0,
+                    spo2_score: 0,
+                    temp_score: 0,
+                    o2_score: 0,
+                    consciousness_score: 0,
+                    risk_tier: "LOW".into(),
+                },
+                sofa_est: 0,
+                confidence: "HIGH".into(),
+                staleness_minutes: 0,
+                contributing_factors: Vec::<ContributingFactor>::new(),
+            }],
+            medications: vec![],
+        }
+    }
+
+    fn summary_patient(department: &str) -> models::PatientSummary {
+        let cohort = patient(department);
+        models::PatientSummary {
+            id: cohort.id,
+            bed: cohort.bed,
+            name: cohort.name,
+            age: cohort.age,
+            gender: cohort.gender,
+            department: cohort.department,
+            admission_diagnosis: cohort.admission_diagnosis,
+            current_snapshot: cohort.baseline_trajectory[0].clone(),
+            previous_score: 0,
+            trend_direction: "STABLE".into(),
+            active_alerts: vec![],
+        }
+    }
+
+    #[test]
+    fn scoped_ward_state_contains_only_authorized_departments() {
+        let state = WardSimulationState {
+            current_time_offset_min: 12,
+            is_playing: true,
+            speed_multiplier: 1,
+            allowed_departments: vec![],
+            patients: vec![summary_patient("ICU"), summary_patient("WARD")],
+            total_critical_alerts: 0,
+            total_warning_alerts: 0,
+        };
+
+        let scoped = filter_ward_state(state, &["ICU".into()]);
+
+        assert_eq!(scoped.patients.len(), 1);
+        assert_eq!(scoped.patients[0].department, "ICU");
+        assert_eq!(scoped.current_time_offset_min, 12);
+    }
 }

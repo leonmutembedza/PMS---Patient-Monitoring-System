@@ -11,6 +11,7 @@ import { PatientRoster } from './components/PatientRoster';
 import { Sidebar, DEPARTMENTS } from './components/Sidebar';
 import { MenuDialogs } from './components/MenuDialogs';
 import { AdminPanel } from './components/AdminPanel';
+import { AiSettingsDialog } from './components/AiSettingsDialog';
 import { exportPatientCsv, exportDepartmentCsv } from './services/exportService';
 import { cycleAppearance, readAppearance, shouldCycleAppearance, type Appearance } from './services/appearance';
 import { getHighRiskPatients, getPatientDepartment } from './services/highRiskPatients';
@@ -75,11 +76,12 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
 
   const [activeDialog, setActiveDialog] = useState<string | null>(null);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
+  const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
   // PMS: Left-Hand Collapsible Department Navigation State
-  const [selectedDepartment, setSelectedDepartment] = useState<DepartmentId>('ICU');
+  const [selectedDepartment, setSelectedDepartment] = useState<DepartmentId>(() => session.departments[0] ?? 'ICU');
   const [workspace, setWorkspace] = useState<'overview' | 'department'>('overview');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
@@ -87,6 +89,18 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
   const [isSortFrozen, setIsSortFrozen] = useState(false);
   const [frozenPatients, setFrozenPatients] = useState<PatientSummary[] | null>(null);
   const [hasPendingReorder, setHasPendingReorder] = useState(false);
+  const allowedDepartments = useMemo(
+    () => DEPARTMENTS.filter(department => (simulationState?.allowed_departments ?? session.departments).includes(department.id)),
+    [session.departments, simulationState?.allowed_departments],
+  );
+
+  useEffect(() => {
+    if (allowedDepartments.length > 0 && !allowedDepartments.some(department => department.id === selectedDepartment)) {
+      setSelectedDepartment(allowedDepartments[0].id);
+      setSelectedPatientId(null);
+      setQuery('');
+    }
+  }, [allowedDepartments, selectedDepartment]);
 
   // Audit trail for alarm acknowledgment (Clinical Safety Requirement)
   const [auditTrail, setAuditTrail] = useState<Record<string, { role: string; time: string }>>({});
@@ -212,11 +226,12 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
 
   // 4. Department Filtering & Live Multi-Department Calculations
   const currentDeptMeta = useMemo(() => {
-    return DEPARTMENTS.find((d) => d.id === selectedDepartment) || DEPARTMENTS[0];
-  }, [selectedDepartment]);
+    return allowedDepartments.find((d) => d.id === selectedDepartment) || allowedDepartments[0] || DEPARTMENTS[0];
+  }, [allowedDepartments, selectedDepartment]);
 
   // Handler for switching departments - clears previous patient if not in selected department
   const handleSelectDepartment = useCallback((deptId: DepartmentId) => {
+    if (!allowedDepartments.some(department => department.id === deptId)) return;
     setSelectedDepartment(deptId);
     setWorkspace('department');
     setQuery('');
@@ -227,7 +242,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
         setSelectedPatientId(null);
       }
     }
-  }, [selectedPatientId, simulationState?.patients]);
+  }, [allowedDepartments, selectedPatientId, simulationState?.patients]);
 
   // Calculate per-department counts for the sidebar
   const departmentCounts = useMemo(() => {
@@ -448,6 +463,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
             {isAccountMenuOpen && <div role="menu" className="absolute right-0 top-full z-[100] mt-2 w-52 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
               <div className="border-b border-border px-3 py-2"><p className="truncate text-sm font-medium">{session.display_name}</p><p className="mt-1 text-xs text-muted-foreground">{session.roles.includes('ADMIN') ? 'Administrator' : session.roles.includes('NURSE') ? 'Nurse' : 'Doctor'}</p></div>
               {session.permissions.includes('administration:manage') && <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); setIsAdminPanelOpen(true); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">Staff</button>}
+              <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); setIsAiSettingsOpen(true); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">AI settings</button>
               <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); onLogout(); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">Sign out</button>
             </div>}
           </div>
@@ -457,7 +473,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
       {/* 3. Main horizontal layout: Sidebar + Content */}
       <div className="flex-1 flex overflow-hidden">
         {/* Left Collapsible Department Navigation Sidebar */}
-        <Sidebar patients={simulationState?.patients ?? []} selected={selectedDepartment} onSelect={handleSelectDepartment} collapsed={isSidebarCollapsed} onToggle={() => setIsSidebarCollapsed(value => !value)} />
+        <Sidebar departments={allowedDepartments} patients={simulationState?.patients ?? []} selected={selectedDepartment} onSelect={handleSelectDepartment} collapsed={isSidebarCollapsed} onToggle={() => setIsSidebarCollapsed(value => !value)} />
 
         <div className="flex-1 flex flex-col overflow-hidden min-w-0">
           <nav className="flex h-12 shrink-0 items-center gap-1 border-b border-border bg-card px-5 lg:px-7" aria-label="Monitoring views">
@@ -468,7 +484,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
           <section className="shrink-0 border-b border-border bg-card px-5 pt-6 lg:px-7">
             <p className="text-xs text-muted-foreground">Patient monitoring / {selectedDepartment}</p>
             <h1 className="mt-2 text-2xl font-semibold">{currentDeptMeta.name}</h1>
-            <select aria-label="Select department" className="mt-2 rounded-md border border-input bg-card p-2 lg:hidden" value={selectedDepartment} onChange={event => handleSelectDepartment(event.target.value as DepartmentId)}>{DEPARTMENTS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+            <select aria-label="Select department" className="mt-2 rounded-md border border-input bg-card p-2 lg:hidden" value={selectedDepartment} onChange={event => handleSelectDepartment(event.target.value as DepartmentId)}>{allowedDepartments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
             <div className="mt-6 grid grid-cols-2 gap-y-5 pb-5 sm:grid-cols-4">
               {[
                 {label:'Patients in unit', value:departmentPatients.length, Icon:Users, color:''},
@@ -523,7 +539,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
                 <span className="text-xs text-muted-foreground">{simulationState ? `Simulation ${isPlaying ? 'running' : 'paused'} · ${formatSimulationTime(simulationMinute)}` : 'Loading department data…'}</span>
               </div>
               <div className="mt-7 grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
-                {DEPARTMENTS.map(department => {
+                {allowedDepartments.map(department => {
                   const stats = departmentCounts[department.id];
                   const patients = (simulationState?.patients ?? []).filter(patient => (patient.department || 'ICU') === department.id);
                   const unacknowledged = patients.reduce((total, patient) => total + patient.active_alerts.filter(alert => !alert.acknowledged).length, 0);
@@ -571,6 +587,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
         auditTrail={auditTrail}
       />
       {isAdminPanelOpen && <AdminPanel currentUserId={session.user_id} onClose={() => setIsAdminPanelOpen(false)} />}
+      {isAiSettingsOpen && <AiSettingsDialog onClose={() => setIsAiSettingsOpen(false)} />}
     </div>
   );
 }

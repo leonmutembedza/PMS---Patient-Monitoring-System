@@ -22,6 +22,7 @@ import { formatSimulationTime, getRiskLabel, getRiskLevel } from "../services/mo
 import { BiosignalPanel } from "./BiosignalPanel";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { buildPatientInsightInput } from "../services/patientInsights";
+import { readAiProviderSettings } from "../services/aiProviderSettings";
 
 interface PatientDetailProps {
   patient: Patient;
@@ -54,8 +55,11 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
   const [insightQuestion, setInsightQuestion] = useState("");
   const [insightError, setInsightError] = useState("");
   const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
+  const [streamingMessageIndex, setStreamingMessageIndex] = useState<number | null>(null);
+  const [streamingText, setStreamingText] = useState("");
   const insightRequestId = useRef(0);
   const insightChatRef = useRef<HTMLDivElement>(null);
+  const isInsightBusy = isGeneratingInsight || streamingMessageIndex !== null;
 
   useEffect(() => {
     insightRequestId.current++;
@@ -65,11 +69,13 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
     setInsightQuestion("");
     setInsightError("");
     setIsGeneratingInsight(false);
+    setStreamingMessageIndex(null);
+    setStreamingText("");
   }, [patient.id]);
 
   async function sendInsightQuestion(prompt?: string) {
     const question = (prompt ?? insightQuestion).trim();
-    if (!question || isGeneratingInsight) return;
+    if (!question || isInsightBusy) return;
     const requestId = ++insightRequestId.current;
     const previousMessages = insightMessages;
     const userMessage: InsightMessage = { role: "user", content: question };
@@ -80,9 +86,12 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
     try {
       const result = await invoke<string>("generate_patient_insight", {
         input: buildPatientInsightInput(patient, cohort, question, previousMessages),
+        config: readAiProviderSettings(),
       });
       if (insightRequestId.current === requestId) {
         setInsightMessages((messages) => [...messages, { role: "assistant", content: result }]);
+        setStreamingText("");
+        setStreamingMessageIndex(previousMessages.length + 1);
       }
     } catch (error) {
       if (insightRequestId.current === requestId) {
@@ -96,9 +105,36 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
   }
 
   useEffect(() => {
+    if (streamingMessageIndex === null) return;
+    const response = insightMessages[streamingMessageIndex]?.content;
+    if (!response) {
+      setStreamingMessageIndex(null);
+      return;
+    }
+
+    const words = response.match(/\S+\s*/g) ?? [response];
+    const wordsPerStep = Math.max(1, Math.ceil(words.length / 120));
+    let cursor = 0;
+    let timeout = 0;
+    const revealNextChunk = () => {
+      cursor = Math.min(words.length, cursor + wordsPerStep);
+      setStreamingText(words.slice(0, cursor).join(""));
+      if (cursor === words.length) {
+        setStreamingMessageIndex(null);
+        setStreamingText("");
+      } else {
+        timeout = window.setTimeout(revealNextChunk, 20);
+      }
+    };
+
+    timeout = window.setTimeout(revealNextChunk, 20);
+    return () => window.clearTimeout(timeout);
+  }, [insightMessages, streamingMessageIndex]);
+
+  useEffect(() => {
     const chat = insightChatRef.current;
     if (chat) chat.scrollTop = chat.scrollHeight;
-  }, [insightMessages, isGeneratingInsight]);
+  }, [insightMessages, isGeneratingInsight, streamingText]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -339,23 +375,24 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
               <div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-primary"/><h3 className="text-sm font-semibold">Ask about this patient</h3></div>
               <div className="flex flex-wrap gap-2" aria-label="Suggested patient data questions">
                 {insightPrompts.map(({ label, question }) => (
-                  <button key={label} type="button" onClick={() => void sendInsightQuestion(question)} disabled={isGeneratingInsight} className="rounded-full border border-border bg-surface-2 px-3 py-1.5 text-xs text-text-primary transition hover:border-primary/40 hover:bg-surface-3 disabled:cursor-wait disabled:opacity-50">
+                  <button key={label} type="button" onClick={() => void sendInsightQuestion(question)} disabled={isInsightBusy} className="rounded-full border border-border bg-surface-2 px-3 py-1.5 text-xs text-text-primary transition hover:border-primary/40 hover:bg-surface-3 disabled:cursor-wait disabled:opacity-50">
                     {label}
                   </button>
                 ))}
               </div>
-              <div ref={insightChatRef} className="flex min-h-48 max-h-[42vh] flex-col gap-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-4" aria-live="polite">
+              <div ref={insightChatRef} className="flex min-h-48 max-h-[42vh] flex-col gap-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-4" aria-live="off">
                 {insightMessages.length === 0 && <p className="m-auto max-w-xs text-center text-sm text-muted-foreground">Ask a question about the current observations, labs, or NEWS2 score.</p>}
                 {insightMessages.map((message, index) => (
                   <div key={`${index}-${message.role}`} className={`max-w-[90%] rounded-xl px-3 py-2 text-sm leading-5 ${message.role === "user" ? "ml-auto whitespace-pre-wrap bg-primary text-primary-foreground" : "mr-auto bg-surface-2 text-text-primary"}`}>
-                    {message.role === "assistant" ? <MarkdownMessage content={message.content} /> : message.content}
+                    {message.role === "assistant" ? <><MarkdownMessage content={index === streamingMessageIndex ? streamingText : message.content} />{index === streamingMessageIndex && <span aria-hidden="true" className="ml-0.5 inline-block animate-pulse text-primary">▍</span>}</> : message.content}
                   </div>
                 ))}
                 {isGeneratingInsight && <p className="mr-auto text-xs text-muted-foreground">Thinking…</p>}
               </div>
+              <p role="status" aria-live="polite" className="sr-only">{isGeneratingInsight ? "AI is thinking." : streamingMessageIndex !== null ? "AI is writing a response." : ""}</p>
               <form onSubmit={(event) => { event.preventDefault(); void sendInsightQuestion(); }} className="flex items-end gap-2">
                 <textarea value={insightQuestion} onChange={(event) => setInsightQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendInsightQuestion(); } }} maxLength={1000} rows={2} placeholder="Ask a question…" aria-label="Ask about patient data" className="min-h-11 flex-1 resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm text-text-primary outline-none placeholder:text-muted-foreground focus:border-primary" />
-                <button type="submit" disabled={isGeneratingInsight || !insightQuestion.trim()} aria-label="Send question" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+                <button type="submit" disabled={isInsightBusy || !insightQuestion.trim()} aria-label="Send question" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
                   <Send className="h-4 w-4" />
                 </button>
               </form>

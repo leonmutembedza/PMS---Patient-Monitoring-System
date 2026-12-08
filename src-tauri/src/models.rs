@@ -114,6 +114,7 @@ pub struct WardSimulationState {
     pub current_time_offset_min: i32,
     pub is_playing: bool,
     pub speed_multiplier: i32,
+    pub allowed_departments: Vec<String>,
     pub patients: Vec<PatientSummary>,
     pub total_critical_alerts: usize,
     pub total_warning_alerts: usize,

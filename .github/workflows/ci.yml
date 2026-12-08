@@ -22,6 +22,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Prepare MSVC linker temp directory
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path .cargo/tmp | Out-Null
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:

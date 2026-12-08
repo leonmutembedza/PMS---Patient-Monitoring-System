@@ -10,6 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use uuid::Uuid;
 
+pub const DEPARTMENT_IDS: [&str; 7] = ["ICU", "ED", "WARD", "SURG", "CARD", "NEURO", "OTHER"];
+
 #[derive(Debug, Error)]
 pub enum AuthError {
     #[error("database error: {0}")]
@@ -30,6 +32,8 @@ pub enum AuthError {
     DuplicateUsername,
     #[error("unknown role")]
     UnknownRole,
+    #[error("select at least one valid department")]
+    InvalidDepartments,
     #[error("you cannot delete your own account")]
     CannotDeleteSelf,
 }
@@ -42,6 +46,7 @@ pub struct UserSession {
     pub display_name: String,
     pub roles: Vec<String>,
     pub permissions: Vec<String>,
+    pub departments: Vec<String>,
     pub issued_at: u64,
     pub expires_at: u64,
 }
@@ -53,6 +58,7 @@ pub struct UserSummary {
     pub display_name: String,
     pub status: String,
     pub roles: Vec<String>,
+    pub departments: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,6 +128,11 @@ impl AuthStore {
                  role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
                  PRIMARY KEY(user_id, role_id)
              );
+             CREATE TABLE IF NOT EXISTS user_departments (
+                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 department_id TEXT NOT NULL CHECK(department_id IN ('ICU','ED','WARD','SURG','CARD','NEURO','OTHER')),
+                 PRIMARY KEY(user_id, department_id)
+             );
              CREATE TABLE IF NOT EXISTS role_permissions (
                  role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
                  permission_id TEXT NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
@@ -137,7 +148,19 @@ impl AuthStore {
                  created_at TEXT NOT NULL
              );",
         )?;
+        self.seed_existing_user_departments()?;
         self.seed_role_permissions()?;
+        Ok(())
+    }
+
+    fn seed_existing_user_departments(&self) -> Result<(), AuthError> {
+        self.connection.execute(
+            "INSERT OR IGNORE INTO user_departments(user_id, department_id)
+             SELECT u.id, d.department_id FROM users u
+             CROSS JOIN (SELECT 'ICU' AS department_id UNION ALL SELECT 'ED' UNION ALL SELECT 'WARD' UNION ALL SELECT 'SURG' UNION ALL SELECT 'CARD' UNION ALL SELECT 'NEURO' UNION ALL SELECT 'OTHER') d
+             WHERE NOT EXISTS (SELECT 1 FROM user_departments existing WHERE existing.user_id = u.id)",
+            [],
+        )?;
         Ok(())
     }
 
@@ -242,6 +265,7 @@ impl AuthStore {
             "INSERT INTO user_roles(user_id, role_id) VALUES (?1, ?2)",
             params![user_id, role_id],
         )?;
+        self.insert_user_departments(&user_id, &DEPARTMENT_IDS.map(str::to_string))?;
         self.record_audit(
             Some(&user_id),
             "BOOTSTRAP_ADMIN",
@@ -311,6 +335,7 @@ impl AuthStore {
     ) -> Result<UserSession, AuthError> {
         let roles = self.user_roles(&id)?;
         let permissions = self.user_permissions(&id)?;
+        let departments = self.effective_departments(&id, &roles)?;
         let session = UserSession {
             session_id: Uuid::new_v4().to_string(),
             user_id: id,
@@ -318,6 +343,7 @@ impl AuthStore {
             display_name: name,
             roles,
             permissions,
+            departments,
             issued_at: now_epoch_seconds(),
             expires_at: now_epoch_seconds() + 8 * 60 * 60,
         };
@@ -344,19 +370,28 @@ impl AuthStore {
     }
 
     pub fn current_session(&self) -> Option<UserSession> {
-        self.current_session
+        let mut session = self.current_session
             .as_ref()
             .filter(|session| !session_is_expired(session))
-            .cloned()
+            .cloned()?;
+        session.roles = self.user_roles(&session.user_id).ok()?;
+        session.permissions = self.user_permissions(&session.user_id).ok()?;
+        session.departments = self.effective_departments(&session.user_id, &session.roles).ok()?;
+        Some(session)
     }
 
     pub fn has_permission(&self, resource: &str, action: &str) -> bool {
-        self.current_session.as_ref().is_some_and(|session| {
-            !session_is_expired(session)
-                && session
-                    .permissions
-                    .iter()
-                    .any(|permission| permission == &format!("{resource}:{action}"))
+        self.current_session().is_some_and(|session| {
+            session
+                .permissions
+                .iter()
+                .any(|permission| permission == &format!("{resource}:{action}"))
+        })
+    }
+
+    pub fn has_department_access(&self, department: &str) -> bool {
+        self.current_session().is_some_and(|session| {
+            session.departments.iter().any(|allowed| allowed == department)
         })
     }
 
@@ -365,6 +400,7 @@ impl AuthStore {
         username: &str,
         password: &str,
         role: &str,
+        departments: &[String],
     ) -> Result<UserSummary, AuthError> {
         if username.trim().is_empty() {
             return Err(AuthError::MissingCredentials);
@@ -372,6 +408,7 @@ impl AuthStore {
         if password.chars().count() < 12 {
             return Err(AuthError::WeakPassword);
         }
+        validate_departments(departments)?;
         let role_id: String = self
             .connection
             .query_row(
@@ -390,6 +427,7 @@ impl AuthStore {
             "INSERT INTO user_roles(user_id, role_id) VALUES (?1, ?2)",
             params![user_id, role_id],
         )?;
+        self.insert_user_departments(&user_id, departments)?;
         self.record_audit(
             self.current_session
                 .as_ref()
@@ -398,12 +436,19 @@ impl AuthStore {
             Some("users"),
             Some(&user_id),
         )?;
+        let roles = vec![role.to_uppercase()];
+        let effective_departments = if roles.iter().any(|role| role == "ADMIN") {
+            DEPARTMENT_IDS.map(str::to_string).to_vec()
+        } else {
+            departments.to_vec()
+        };
         Ok(UserSummary {
             user_id,
             username: username.trim().to_string(),
             display_name: username.trim().to_string(),
             status: "ACTIVE".to_string(),
-            roles: vec![role.to_uppercase()],
+            roles,
+            departments: effective_departments,
         })
     }
 
@@ -421,8 +466,11 @@ impl AuthStore {
         })?;
         rows.map(|row| {
             let (user_id, username, display_name, status) = row?;
+            let roles = self.user_roles(&user_id)?;
+            let departments = self.effective_departments(&user_id, &roles)?;
             Ok(UserSummary {
-                roles: self.user_roles(&user_id)?,
+                roles,
+                departments,
                 user_id,
                 username,
                 display_name,
@@ -430,6 +478,31 @@ impl AuthStore {
             })
         })
         .collect()
+    }
+
+    pub fn set_user_departments(
+        &mut self,
+        user_id: &str,
+        departments: &[String],
+    ) -> Result<(), AuthError> {
+        validate_departments(departments)?;
+        let actor_id = self.current_session.as_ref().map(|session| session.user_id.clone());
+        let transaction = self.connection.transaction()?;
+        transaction.execute("DELETE FROM user_departments WHERE user_id = ?1", [user_id])?;
+        for department in departments {
+            transaction.execute(
+                "INSERT INTO user_departments(user_id, department_id) VALUES (?1, ?2)",
+                params![user_id, department],
+            )?;
+        }
+        transaction.commit()?;
+        self.record_audit(
+            actor_id.as_deref(),
+            "SET_USER_DEPARTMENTS",
+            Some("users"),
+            Some(user_id),
+        )?;
+        Ok(())
     }
 
     pub fn set_user_role(&self, user_id: &str, role: &str) -> Result<(), AuthError> {
@@ -524,6 +597,40 @@ impl AuthStore {
             .collect::<Result<Vec<_>, _>>()?)
     }
 
+    fn user_departments(&self, user_id: &str) -> Result<Vec<String>, AuthError> {
+        let mut statement = self.connection.prepare(
+            "SELECT department_id FROM user_departments WHERE user_id = ?1 ORDER BY department_id",
+        )?;
+        Ok(statement
+            .query_map(params![user_id], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn effective_departments(
+        &self,
+        user_id: &str,
+        roles: &[String],
+    ) -> Result<Vec<String>, AuthError> {
+        if roles.iter().any(|role| role == "ADMIN") {
+            return Ok(DEPARTMENT_IDS.map(|department| department.to_string()).to_vec());
+        }
+        self.user_departments(user_id)
+    }
+
+    fn insert_user_departments(
+        &self,
+        user_id: &str,
+        departments: &[String],
+    ) -> Result<(), AuthError> {
+        for department in departments {
+            self.connection.execute(
+                "INSERT OR IGNORE INTO user_departments(user_id, department_id) VALUES (?1, ?2)",
+                params![user_id, department],
+            )?;
+        }
+        Ok(())
+    }
+
     fn user_permissions(&self, user_id: &str) -> Result<Vec<String>, AuthError> {
         let mut statement = self.connection.prepare("SELECT p.resource || ':' || p.action FROM permissions p JOIN role_permissions rp ON rp.permission_id = p.id JOIN user_roles ur ON ur.role_id = rp.role_id WHERE ur.user_id = ?1")?;
         Ok(statement
@@ -555,6 +662,17 @@ fn now_epoch_seconds() -> u64 {
 
 fn session_is_expired(session: &UserSession) -> bool {
     now_epoch_seconds() >= session.expires_at
+}
+
+fn validate_departments(departments: &[String]) -> Result<(), AuthError> {
+    if departments.is_empty()
+        || departments
+            .iter()
+            .any(|department| !DEPARTMENT_IDS.contains(&department.as_str()))
+    {
+        return Err(AuthError::InvalidDepartments);
+    }
+    Ok(())
 }
 
 fn hash_password(password: &str) -> Result<String, AuthError> {
@@ -609,7 +727,7 @@ mod tests {
             .unwrap();
         store.login("admin", "correct horse battery").unwrap();
         let user = store
-            .create_user("nurse", "another secure password", "NURSE")
+            .create_user("nurse", "another secure password", "NURSE", &["ICU".into()])
             .unwrap();
         assert_eq!(user.roles, vec!["NURSE"]);
         assert_eq!(store.list_users().unwrap().len(), 2);
@@ -627,6 +745,68 @@ mod tests {
     }
 
     #[test]
+    fn administrators_can_limit_staff_to_selected_departments() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store
+            .bootstrap_admin("admin", "correct horse battery", "Admin")
+            .unwrap();
+        store.login("admin", "correct horse battery").unwrap();
+        let nurse = store
+            .create_user(
+                "nurse",
+                "another secure password",
+                "NURSE",
+                &["ICU".into(), "ED".into()],
+            )
+            .unwrap();
+
+        store
+            .set_user_departments(&nurse.user_id, &["WARD".into()])
+            .unwrap();
+        let listed = store
+            .list_users()
+            .unwrap()
+            .into_iter()
+            .find(|user| user.user_id == nurse.user_id)
+            .unwrap();
+        assert_eq!(listed.departments, vec!["WARD"]);
+
+        store.logout().unwrap();
+        let session = store.login("nurse", "another secure password").unwrap();
+        assert_eq!(session.departments, vec!["WARD"]);
+        assert!(store.has_department_access("WARD"));
+        assert!(!store.has_department_access("ICU"));
+
+        store
+            .set_user_departments(&nurse.user_id, &["ED".into()])
+            .unwrap();
+        assert_eq!(store.current_session().unwrap().departments, vec!["ED"]);
+        assert!(store.has_department_access("ED"));
+        assert!(!store.has_department_access("WARD"));
+    }
+
+    #[test]
+    fn department_access_rejects_empty_or_unknown_assignments() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store
+            .bootstrap_admin("admin", "correct horse battery", "Admin")
+            .unwrap();
+        store.login("admin", "correct horse battery").unwrap();
+        let nurse = store
+            .create_user("nurse", "another secure password", "NURSE", &["ICU".into()])
+            .unwrap();
+
+        assert!(matches!(
+            store.set_user_departments(&nurse.user_id, &[]),
+            Err(AuthError::InvalidDepartments)
+        ));
+        assert!(matches!(
+            store.set_user_departments(&nurse.user_id, &["UNKNOWN".into()]),
+            Err(AuthError::InvalidDepartments)
+        ));
+    }
+
+    #[test]
     fn administrators_can_change_roles_and_delete_staff_but_not_themselves() {
         let mut store = AuthStore::in_memory().unwrap();
         store
@@ -634,7 +814,7 @@ mod tests {
             .unwrap();
         let admin = store.login("admin", "correct horse battery").unwrap();
         let nurse = store
-            .create_user("nurse", "another secure password", "NURSE")
+            .create_user("nurse", "another secure password", "NURSE", &["ICU".into()])
             .unwrap();
 
         store.set_user_role(&nurse.user_id, "DOCTOR").unwrap();

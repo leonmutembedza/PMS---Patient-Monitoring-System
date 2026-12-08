@@ -2,6 +2,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
+use keyring::Entry;
 use crate::models::{MedicationEvent, PatientSnapshot};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -10,6 +11,73 @@ pub struct PatientInsightInput {
     pub clinical_context: InsightClinicalContext,
     pub question: String,
     pub history: Vec<InsightChatMessage>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProviderConfig {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterModel {
+    pub id: String,
+    pub name: String,
+}
+
+fn stored_api_key(provider: &str) -> Result<Option<String>, String> {
+    let entry = Entry::new("pms-ai-provider", provider)
+        .map_err(|_| "PMS could not initialize the system credential store.".to_string())?;
+    match entry.get_password() {
+        Ok(api_key) => Ok(Some(api_key)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(keyring::Error::NoStorageAccess(_)) => Err("PMS cannot access the system credential store. Unlock or enable the OS credential store, then save the API key again.".into()),
+        Err(_) => Err("PMS could not read the API key from the system credential store.".into()),
+    }
+}
+
+fn saved_api_key(provider: &str) -> Result<String, String> {
+    stored_api_key(provider)?.ok_or_else(|| "No API key is saved for this provider. Add it in AI settings.".into())
+}
+
+pub fn save_api_key(provider: String, api_key: String) -> Result<(), String> {
+    if !matches!(provider.as_str(), "openrouter" | "openai" | "anthropic" | "deepseek") { return Err("Choose a supported AI provider.".into()); }
+    let api_key = api_key.trim();
+    if api_key.is_empty() || api_key.len() > 512 || api_key.chars().any(char::is_control) {
+        return Err("Enter a valid API key.".into());
+    }
+    Entry::new("pms-ai-provider", &provider)
+        .map_err(|_| "Could not access the system credential store.".to_string())?
+        .set_password(api_key)
+        .map_err(|_| "Could not save the API key to the system credential store.".to_string())
+}
+
+pub fn clear_api_key(provider: String) -> Result<(), String> {
+    if !matches!(provider.as_str(), "openrouter" | "openai" | "anthropic" | "deepseek") { return Err("Choose a supported AI provider.".into()); }
+    let entry = Entry::new("pms-ai-provider", &provider)
+        .map_err(|_| "Could not access the system credential store.".to_string())?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err("Could not remove the saved API key.".into()),
+    }
+}
+
+pub fn has_api_key(provider: String) -> Result<bool, String> { Ok(stored_api_key(&provider)?.is_some()) }
+
+pub async fn list_openrouter_models() -> Result<Vec<OpenRouterModel>, String> {
+    let client = Client::builder().timeout(Duration::from_secs(20)).build()
+        .map_err(|_| "Could not initialize the OpenRouter model request.".to_string())?;
+    let response = client.get("https://openrouter.ai/api/v1/models").send().await
+        .map_err(|_| "Could not load models from OpenRouter. Check your connection.".to_string())?;
+    if !response.status().is_success() { return Err(format!("OpenRouter model list returned HTTP {}.", response.status())); }
+    let body: Value = response.json().await.map_err(|_| "OpenRouter returned an unreadable model list.".to_string())?;
+    let models = body.get("data").and_then(Value::as_array).ok_or("OpenRouter returned an invalid model list.")?;
+    Ok(models.iter().filter_map(|model| Some(OpenRouterModel {
+        id: model.get("id")?.as_str()?.to_string(),
+        name: model.get("name").and_then(Value::as_str).or_else(|| model.get("id").and_then(Value::as_str)).unwrap_or("Unknown model").to_string(),
+    })).collect())
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -87,7 +155,7 @@ impl PatientInsightInput {
     }
 }
 
-fn provider_error(body: &Value) -> Option<String> {
+fn provider_error(body: &Value, provider: &str) -> Option<String> {
     let error = body
         .get("error")
         .or_else(|| body.get("choices")?.as_array()?.first()?.get("error"))?;
@@ -108,7 +176,7 @@ fn provider_error(body: &Value) -> Option<String> {
         })
         .filter(|message| !message.is_empty())
         .unwrap_or_else(|| "The provider could not complete this request.".to_string());
-    Some(format!("OpenRouter error{code}: {message}"))
+    Some(format!("{provider} error{code}: {message}"))
 }
 
 fn response_content(body: &Value) -> Option<String> {
@@ -132,12 +200,14 @@ fn response_content(body: &Value) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-pub async fn generate_patient_insight(input: PatientInsightInput) -> Result<String, String> {
+pub async fn generate_patient_insight(input: PatientInsightInput, config: AiProviderConfig) -> Result<String, String> {
     input.validate()?;
-    let api_key = std::env::var("OPENROUTER_API_KEY")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .ok_or("AI insights need an OpenRouter API key. Set OPENROUTER_API_KEY and restart PMS.")?;
+    let provider = config.provider.to_lowercase();
+    let model = config.model.trim();
+    if !matches!(provider.as_str(), "openrouter" | "openai" | "anthropic" | "deepseek") || model.is_empty() || model.len() > 200 {
+        return Err("Choose a supported AI provider and model in Settings.".into());
+    }
+    let api_key = saved_api_key(&provider)?;
 
     let data = serde_json::to_string(&input.clinical_context)
         .map_err(|_| "Could not prepare the patient clinical context.")?;
@@ -153,42 +223,48 @@ pub async fn generate_patient_insight(input: PatientInsightInput) -> Result<Stri
         "content": message.content,
     })));
     messages.push(json!({"role": "user", "content": &input.question}));
-    let request = json!({
-        "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "messages": messages,
-        "temperature": 0.1,
-        "max_tokens": 650,
-        "stream": false
-    });
+    let provider_label = match provider.as_str() { "openai" => "OpenAI", "anthropic" => "Anthropic", "deepseek" => "DeepSeek", _ => "OpenRouter" };
+    let (url, request) = match provider.as_str() {
+        "anthropic" => {
+            let system = messages.iter().filter(|message| message["role"] == "system").filter_map(|message| message["content"].as_str()).collect::<Vec<_>>().join("\n\n");
+            let chat_messages = messages.into_iter().filter(|message| message["role"] != "system").collect::<Vec<_>>();
+            ("https://api.anthropic.com/v1/messages", json!({"model": model, "system": system, "messages": chat_messages, "temperature": 0.1, "max_tokens": 650}))
+        }
+        "openai" => ("https://api.openai.com/v1/chat/completions", json!({"model": model, "messages": messages, "temperature": 0.1, "max_tokens": 650})),
+        "deepseek" => ("https://api.deepseek.com/chat/completions", json!({"model": model, "messages": messages, "temperature": 0.1, "max_tokens": 650})),
+        _ => ("https://openrouter.ai/api/v1/chat/completions", json!({"model": model, "messages": messages, "temperature": 0.1, "max_tokens": 650})),
+    };
 
-    let response = Client::builder()
+    let client = Client::builder()
         .timeout(Duration::from_secs(45))
         .build()
-        .map_err(|_| "Could not initialize the AI request.")?
-        .post("https://openrouter.ai/api/v1/chat/completions")
-        .bearer_auth(api_key)
-        .json(&request)
-        .send()
+        .map_err(|_| "Could not initialize the AI request.")?;
+    let mut request_builder = client.post(url);
+    request_builder = if provider == "anthropic" {
+        request_builder.header("x-api-key", &api_key).header("anthropic-version", "2023-06-01")
+    } else { request_builder.bearer_auth(&api_key) };
+    let response = request_builder.json(&request).send()
         .await
-        .map_err(|_| "Could not reach OpenRouter. Check your connection and try again.")?;
+        .map_err(|_| format!("Could not reach {provider_label}. Check your connection and try again."))?;
     let status = response.status();
     let body = response
         .text()
         .await
-        .map_err(|_| "Could not read the OpenRouter response.")?;
+        .map_err(|_| format!("Could not read the {provider_label} response."))?;
     if !status.is_success() {
         return Err(format!(
-            "OpenRouter returned HTTP {status}. Check the API key and free-model limits."
+            "{provider_label} returned HTTP {status}. Check the API key, selected model, and provider limits."
         ));
     }
     let body: Value = serde_json::from_str(&body)
-        .map_err(|_| "OpenRouter returned a non-JSON response (HTTP success).".to_string())?;
-    if let Some(error) = provider_error(&body) {
+        .map_err(|_| format!("{provider_label} returned a non-JSON response (HTTP success)."))?;
+    if let Some(error) = provider_error(&body, provider_label) {
         return Err(error);
     }
 
-    let content =
-        response_content(&body).ok_or("OpenRouter returned no insight. Please try again.")?;
+    let content = if provider == "anthropic" {
+        body.get("content").and_then(Value::as_array).map(|blocks| blocks.iter().filter_map(|block| block.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")).filter(|text| !text.trim().is_empty())
+    } else { response_content(&body) }.ok_or_else(|| format!("{provider_label} returned no insight. Please try again."))?;
     Ok(content)
 }
 
