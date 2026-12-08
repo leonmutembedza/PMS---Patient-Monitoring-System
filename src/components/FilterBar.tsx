@@ -4,6 +4,7 @@ import { Filter, Lock, Unlock, RefreshCw, Keyboard } from 'lucide-react';
 export type FilterType = 'ALL' | 'CRITICAL' | 'UNRELIABLE';
 
 interface FilterBarProps {
+  searchField: React.ReactNode;
   currentFilter: FilterType;
   onSelectFilter: (filter: FilterType) => void;
   counts: {
@@ -18,6 +19,7 @@ interface FilterBarProps {
 }
 
 export const FilterBar: React.FC<FilterBarProps> = ({
+  searchField,
   currentFilter,
   onSelectFilter,
   counts,
@@ -27,19 +29,19 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onApplyPendingReorder,
 }) => {
   return (
-    <div className="h-9 px-3.5 bg-surface-1 border-b border-surface-border flex items-center justify-between text-xs select-none">
+    <div className="min-h-14 shrink-0 flex-wrap gap-2 py-2 px-5 bg-surface-1 border-b border-surface-border flex items-center justify-between text-xs select-none">
       {/* Left: Segmented Filter Controls */}
       <div className="flex items-center space-x-1.5">
         <Filter className="w-3.5 h-3.5 text-text-muted mr-1" />
         <span className="label mr-1 text-[10px]">Filter Roster:</span>
 
         {/* Segmented Button Group */}
-        <div className="inline-flex rounded-[2px] bg-surface-2 p-0.5 border border-surface-border-subtle font-mono text-[11px]">
+        <div className="inline-flex rounded-lg font-sans text-[11px]">
           <button
             onClick={() => onSelectFilter('ALL')}
-            className={`px-2 py-0.5 rounded-[2px] transition ${
+            className={`px-3 py-2 rounded-md transition ${
               currentFilter === 'ALL'
-                ? 'bg-surface-4 text-text-primary font-bold shadow-xs'
+                ? 'bg-accent text-primary font-semibold'
                 : 'text-text-muted hover:text-text-primary'
             }`}
           >
@@ -47,29 +49,30 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           </button>
           <button
             onClick={() => onSelectFilter('CRITICAL')}
-            className={`px-2 py-0.5 rounded-[2px] transition ${
+            className={`px-3 py-2 rounded-md transition ${
               currentFilter === 'CRITICAL'
                 ? 'bg-alarm-high-surface text-alarm-high font-bold shadow-xs border border-alarm-high/30'
                 : 'text-text-muted hover:text-text-primary'
             }`}
           >
-            Critical ({counts.critical})
+            High risk ({counts.critical})
           </button>
           <button
             onClick={() => onSelectFilter('UNRELIABLE')}
-            className={`px-2 py-0.5 rounded-[2px] transition ${
+            className={`px-3 py-2 rounded-md transition ${
               currentFilter === 'UNRELIABLE'
                 ? 'bg-alarm-medium-surface text-alarm-medium font-bold shadow-xs border border-alarm-medium/30'
                 : 'text-text-muted hover:text-text-primary'
             }`}
           >
-            Telemetry Issues ({counts.unreliable})
+            Signal issues ({counts.unreliable})
           </button>
         </div>
       </div>
 
       {/* Right: Layout Freeze Safety Lock & Keyboard Quick Guide */}
       <div className="flex items-center space-x-3 text-[11px]">
+        {searchField}
         {/* Safety Lock: Prevents accidental mis-selection during live updates */}
         <div className="flex items-center space-x-2">
           {hasPendingReorder && isSortFrozen && (
@@ -98,10 +101,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </div>
 
         {/* Keyboard Quick Guide */}
-        <div className="hidden md:flex items-center space-x-2 text-text-muted font-mono text-[10px]">
+        <div className="hidden 2xl:flex items-center space-x-2 text-text-muted font-mono text-[10px]">
           <Keyboard className="w-3 h-3" />
           <span>[↑/↓] Nav</span>
-          <span>[Enter] Detail</span>
+          <span>[Enter] Select</span>
           <span>[A] Ack</span>
           <span>[F] Filter</span>
         </div>

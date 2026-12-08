@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import {
-  Search,
   X,
   FileText,
   Sliders,
@@ -8,14 +7,11 @@ import {
   Info,
   BarChart2,
 } from 'lucide-react';
-import { PatientSummary } from '../types';
 
 interface MenuDialogProps {
   dialogType: string | null;
   onClose: () => void;
   // Patient Context
-  patients: PatientSummary[];
-  onSelectPatient: (id: string) => void;
   departmentName: string;
   // Stats
   departmentStats?: {
@@ -31,13 +27,10 @@ interface MenuDialogProps {
 export const MenuDialogs: React.FC<MenuDialogProps> = ({
   dialogType,
   onClose,
-  patients,
-  onSelectPatient,
   departmentName,
   departmentStats,
   auditTrail,
 }) => {
-  const [searchQuery, setSearchQuery] = useState('');
 
   // Close on Escape
   useEffect(() => {
@@ -54,17 +47,6 @@ export const MenuDialogs: React.FC<MenuDialogProps> = ({
 
   if (!dialogType) return null;
 
-  // Filter patients for Search modal
-  const searchResults = patients.filter((p) => {
-    const query = searchQuery.toLowerCase();
-    return (
-      p.name.toLowerCase().includes(query) ||
-      p.bed.toLowerCase().includes(query) ||
-      p.id.toLowerCase().includes(query) ||
-      p.admission_diagnosis.toLowerCase().includes(query)
-    );
-  });
-
   return (
     <div
       className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 select-none animate-in fade-in-50 duration-150"
@@ -74,94 +56,6 @@ export const MenuDialogs: React.FC<MenuDialogProps> = ({
         className="w-full max-w-xl bg-surface-1 border border-surface-border rounded-[4px] shadow-2xl flex flex-col max-h-[85vh] overflow-hidden text-text-primary text-xs"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ============================================================
-            1. PATIENT SEARCH DIALOG (Ctrl+K or Open Patient Record)
-           ============================================================ */}
-        {dialogType === 'SEARCH_PATIENT' && (
-          <div className="flex flex-col h-full max-h-[80vh]">
-            <div className="px-4 py-3 bg-surface-2 border-b border-surface-border flex items-center justify-between shrink-0">
-              <div className="flex items-center space-x-2 font-mono font-bold text-sm">
-                <Search className="w-4 h-4 text-alarm-low" />
-                <span>Search Patient Records ({departmentName})</span>
-              </div>
-              <button
-                onClick={onClose}
-                className="p-1 rounded-[2px] text-text-muted hover:text-text-primary hover:bg-surface-3"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3 border-b border-surface-border bg-surface-0">
-              <div className="relative">
-                <Search className="w-4 h-4 absolute left-3 top-2.5 text-text-muted" />
-                <input
-                  type="text"
-                  autoFocus
-                  placeholder="Search by name, bed (e.g. ICU-01), MRN ID, or clinical diagnosis..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 bg-surface-2 border border-surface-border rounded-[2px] text-text-primary font-mono text-xs focus:outline-none focus:border-alarm-low placeholder:text-text-muted"
-                />
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-2 space-y-1">
-              {searchResults.length === 0 ? (
-                <div className="py-8 text-center text-text-muted font-mono text-[11px]">
-                  No matching patients found in {departmentName}.
-                </div>
-              ) : (
-                searchResults.map((p) => {
-                  const isCrit = p.current_snapshot.news2.total >= 7;
-                  const isWarn = p.current_snapshot.news2.total >= 5;
-                  return (
-                    <button
-                      key={p.id}
-                      onClick={() => {
-                        onSelectPatient(p.id);
-                        onClose();
-                      }}
-                      className="w-full p-2.5 rounded-[3px] bg-surface-2/60 hover:bg-surface-3 border border-surface-border-subtle hover:border-surface-border flex items-center justify-between text-left transition"
-                    >
-                      <div className="flex items-center space-x-3 truncate">
-                        <span className="font-mono font-bold bg-surface-3 px-1.5 py-0.5 rounded-[2px] border border-surface-border text-text-primary">
-                          {p.bed}
-                        </span>
-                        <div className="truncate">
-                          <div className="font-semibold text-text-primary truncate">
-                            {p.name}
-                            <span className="text-text-muted font-mono font-normal ml-1.5 text-[10px]">
-                              ({p.age}y {p.gender} • ID: {p.id})
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-text-muted truncate mt-0.5">
-                            {p.admission_diagnosis}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center space-x-2 shrink-0 ml-3">
-                        <span
-                          className={`font-mono font-bold px-1.5 py-0.5 rounded-[2px] border text-[10px] ${
-                            isCrit
-                              ? 'bg-alarm-high-surface border-alarm-high text-alarm-high'
-                              : isWarn
-                              ? 'bg-alarm-medium-surface border-alarm-medium text-alarm-medium'
-                              : 'bg-surface-3 border-surface-border text-alarm-low'
-                          }`}
-                        >
-                          NEWS2: {p.current_snapshot.news2.total}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        )}
-
         {/* ============================================================
             2. KEYBOARD SHORTCUTS REFERENCE
            ============================================================ */}
@@ -229,6 +123,10 @@ export const MenuDialogs: React.FC<MenuDialogProps> = ({
                   <kbd className="px-1.5 py-0.5 bg-surface-3 rounded border border-surface-border text-text-primary font-bold">
                     Ctrl + B
                   </kbd>
+                </div>
+                <div className="p-2 bg-surface-2 rounded-[2px] border border-surface-border flex justify-between items-center">
+                  <span className="text-text-secondary">Cycle light, dark &amp; Liquid Glass</span>
+                  <kbd className="px-1.5 py-0.5 bg-surface-3 rounded border border-surface-border text-text-primary font-bold">T</kbd>
                 </div>
                 <div className="p-2 bg-surface-2 rounded-[2px] border border-surface-border flex justify-between items-center">
                   <span className="text-text-secondary">App Full Screen</span>

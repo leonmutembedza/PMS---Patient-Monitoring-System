@@ -2,6 +2,7 @@ mod auth;
 mod clinical;
 mod data;
 mod engine;
+mod google;
 mod interop;
 mod mimic;
 mod models;
@@ -98,14 +99,13 @@ fn list_users(auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<Vec<UserSummary>
 fn create_user(
     username: String,
     password: String,
-    display_name: String,
     role: String,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<UserSummary, String> {
     require_permission(&auth, "administration", "manage")?;
     auth.lock()
         .map_err(|_| "authentication state is unavailable".to_string())?
-        .create_user(&username, &password, &display_name, &role)
+        .create_user(&username, &password, &role)
         .map_err(|error| error.to_string())
 }
 
@@ -119,6 +119,15 @@ fn set_user_role(
     auth.lock()
         .map_err(|_| "authentication state is unavailable".to_string())?
         .set_user_role(&user_id, &role)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_user(user_id: String, auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<(), String> {
+    require_permission(&auth, "administration", "manage")?;
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .delete_user(&user_id)
         .map_err(|error| error.to_string())
 }
 
@@ -238,12 +247,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bootstrap_admin,
             login,
+            google::login_google,
             logout,
             get_current_user,
             has_permission,
             list_users,
             create_user,
             set_user_role,
+            delete_user,
             list_audit_events,
             get_ward_state,
             get_patient_details,

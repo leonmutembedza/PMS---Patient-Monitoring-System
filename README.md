@@ -127,3 +127,11 @@ For setup problems, first verify the platform prerequisites, Node/Rust versions,
 ## Contributing
 
 Keep frontend changes in `src/`, backend changes in `src-tauri/src/`, and update this README when setup or platform support changes. Run the validation commands before opening a pull request.
+
+## Sign in with Google
+
+Configure a **Desktop app** OAuth client in Google Cloud for this deployment. Complete the consent screen setup and add your staff accounts as test users if the OAuth app is in testing. See [Google's desktop OAuth guide](https://developers.google.com/identity/protocols/oauth2/native-app).
+
+Set `PMS_GOOGLE_CLIENT_ID` in the environment of the desktop app. If the downloaded desktop client configuration includes a client secret, also set `PMS_GOOGLE_CLIENT_SECRET`. Restart PMS after changing these settings. Keep the downloaded configuration outside the repository.
+
+On first use, enter your existing PMS username and password, select **Link a Google account**, and click **Continue with Google**. Choose your account in the browser and return to PMS. Subsequent sign-ins on that PMS database need only **Continue with Google**. The account keeps its local staff roles and password login. PMS stores the Google account identifier locally and discards the Google access token after checking the identity.

@@ -1,0 +1,4 @@
+# MSVC writes linker scratch files to TMP/TEMP even when target/ is on another drive.
+[env]
+TMP = { value = ".cargo/tmp", relative = true, force = true }
+TEMP = { value = ".cargo/tmp", relative = true, force = true }

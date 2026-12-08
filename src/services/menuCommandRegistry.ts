@@ -358,7 +358,7 @@ export function buildApplicationMenus(ctx: MenuCommandContext): MenuCategoryConf
       label: 'Departments',
       items: DEPARTMENTS.map((dept) => ({
         id: `dept_${dept.id}`,
-        label: dept.fullName,
+        label: dept.name,
         checked: ctx.selectedDepartment === dept.id,
         action: () => ctx.onSelectDepartment(dept.id),
       })),

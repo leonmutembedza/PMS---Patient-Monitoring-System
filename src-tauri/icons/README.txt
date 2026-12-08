@@ -7,7 +7,7 @@ Also included:
 - favicon.ico (multi-resolution)
 - apple-touch-icon.png (180 x 180)
 
-PNG files have a transparent area outside the rounded-square navy icon.
+PNG files have a transparent area outside the rounded badge from the source artwork in the project's "new icon" directory.
 Use 192x192 and 512x512 for common PWA manifest icons.
 Use favicon.ico for browser tabs.
 Use apple-touch-icon.png for iOS home-screen web app icons.

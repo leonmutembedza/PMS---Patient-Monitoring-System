@@ -1,16 +1,18 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { X } from 'lucide-react';
+import { ArrowLeft, Plus, Search, Users, X, Trash2 } from 'lucide-react';
 import { AuditEvent, UserSummary } from '../types';
 
-interface AdminPanelProps { onClose: () => void; }
+interface AdminPanelProps { currentUserId: string; onClose: () => void; }
 
-export function AdminPanel({ onClose }: AdminPanelProps) {
+export function AdminPanel({ currentUserId, onClose }: AdminPanelProps) {
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [showAudit, setShowAudit] = useState(false);
   const [username, setUsername] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const [query, setQuery] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [accountToDelete, setAccountToDelete] = useState<UserSummary | null>(null);
   const [password, setPassword] = useState('');
   const [role, setRole] = useState('CLINICIAN');
   const [error, setError] = useState<string | null>(null);
@@ -26,38 +28,86 @@ export function AdminPanel({ onClose }: AdminPanelProps) {
   const create = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError(null);
     try {
-      await invoke('create_user', { username, password, displayName, role });
-      setUsername(''); setDisplayName(''); setPassword('');
+      await invoke('create_user', { username, password, role });
+      setUsername(''); setPassword(''); setAdding(false);
       await refresh();
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
 
   const changeRole = async (userId: string, nextRole: string) => {
-    try { await invoke('set_user_role', { userId, role: nextRole }); await refresh(); }
-    catch (reason) { setError(String(reason)); }
+    setError(null);
+    try {
+      await invoke('set_user_role', { userId, role: nextRole });
+      await refresh();
+    } catch (reason) { setError(String(reason)); }
   };
 
-  return <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-    <section className="w-full max-w-3xl max-h-[90vh] overflow-auto border border-surface-border bg-surface-1 p-5 text-text-primary" onClick={(event) => event.stopPropagation()}>
-      <header className="mb-5 flex items-center justify-between border-b border-surface-border pb-3">
-        <div><p className="text-xs uppercase tracking-widest text-alarm-low">Administration</p><h2 className="text-lg font-semibold">Users and roles</h2></div>
-        <button onClick={onClose} className="p-1 text-text-muted hover:text-text-primary" aria-label="Close administration"><X className="h-4 w-4" /></button>
-      </header>
-      <form onSubmit={create} className="grid grid-cols-1 gap-3 border-b border-surface-border pb-5 md:grid-cols-5">
-        <input placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} required className="border border-surface-border bg-surface-0 p-2" />
-        <input placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required className="border border-surface-border bg-surface-0 p-2" />
-        <input type="password" placeholder="Password (12+ chars)" minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} required className="border border-surface-border bg-surface-0 p-2" />
-        <select value={role} onChange={(e) => setRole(e.target.value)} className="border border-surface-border bg-surface-0 p-2"><option>CLINICIAN</option><option>ADMIN</option></select>
-        <button disabled={busy} className="bg-alarm-low px-3 py-2 font-semibold text-white disabled:opacity-50">Create user</button>
-      </form>
-      {error && <p className="my-3 border border-alarm-high bg-alarm-high-surface p-2 text-sm text-alarm-high">{error}</p>}
-      <div className="mt-4 overflow-hidden border border-surface-border">
-        <div className="grid grid-cols-[1fr_1fr_1fr_8rem] gap-3 bg-surface-2 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-text-secondary"><span>User</span><span>Display name</span><span>Status</span><span>Role</span></div>
-        {users.map((user) => <div key={user.user_id} className="grid grid-cols-[1fr_1fr_1fr_8rem] items-center gap-3 border-t border-surface-border px-3 py-2 text-sm"><span>{user.username}</span><span>{user.display_name}</span><span className="text-text-secondary">{user.status}</span><select value={user.roles[0] ?? 'CLINICIAN'} onChange={(e) => void changeRole(user.user_id, e.target.value)} className="border border-surface-border bg-surface-0 p-1 text-xs"><option>CLINICIAN</option><option>ADMIN</option></select></div>)}
+  const deleteAccount = async () => {
+    if (!accountToDelete) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke('delete_user', { userId: accountToDelete.user_id });
+      setAccountToDelete(null);
+      await refresh();
+    } catch (reason) { setError(String(reason)); }
+    finally { setBusy(false); }
+  };
+
+
+  const filteredUsers = users.filter(user => `${user.username} ${user.display_name} ${user.roles.join(' ')} ${user.status}`.toLowerCase().includes(query.toLowerCase()));
+
+  return <div className="fixed inset-0 z-[1300] overflow-y-auto bg-background text-foreground">
+    <header className="flex h-16 items-center justify-between border-b border-border bg-card px-5">
+      <button onClick={onClose} className="flex items-center gap-3 text-sm font-medium"><ArrowLeft className="h-4 w-4"/>PMS / Patient monitoring</button>
+      <button onClick={() => document.documentElement.classList.toggle('dark')} aria-label="Toggle theme" className="rounded-md border border-border px-3 py-2 text-sm">Appearance</button>
+    </header>
+    <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8">
+      <p className="text-xs text-muted-foreground">Administration / Staff</p>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
+        <div><h1 className="text-2xl font-semibold">Staff accounts</h1><p className="mt-2 text-sm text-muted-foreground">{users.length} accounts ? Access and invitations</p></div>
+        <button onClick={() => { setAdding(true); setError(null); }} className="flex items-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground"><Plus className="h-4 w-4"/>Add staff</button>
       </div>
-      <button onClick={() => { setShowAudit((value) => !value); if (!showAudit) void refreshAudit(); }} className="mt-5 text-sm text-alarm-low underline">{showAudit ? 'Hide audit log' : 'View audit log'}</button>
-      {showAudit && <div className="mt-2 max-h-56 overflow-auto border border-surface-border text-xs">{auditEvents.map((event) => <div key={event.id} className="grid grid-cols-[10rem_1fr_1fr] gap-3 border-b border-surface-border px-3 py-2"><span className="text-text-muted">{event.created_at}</span><span className="font-mono">{event.action}</span><span>{event.resource_type ?? 'system'}{event.resource_id ? ` / ${event.resource_id}` : ''}</span></div>)}</div>}
-    </section>
+      <div className="mt-8 border-y border-border py-4">
+        <label className="relative block max-w-sm"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground"/><input aria-label="Search staff" placeholder="Search staff name or username?" value={query} onChange={event => setQuery(event.target.value)} className="h-10 w-full rounded-md border border-input bg-card pl-10 pr-3 text-sm"/></label>
+      </div>
+      {error && <p role="alert" className="mt-4 border border-critical/20 bg-critical-soft p-3 text-sm text-critical">{error}</p>}
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[650px] text-left text-sm">
+          <thead className="border-b border-border bg-surface-subtle text-xs text-muted-foreground"><tr><th className="px-4 py-3 font-medium">Staff member</th><th className="px-4 py-3 font-medium">Medical role</th><th className="px-4 py-3 font-medium">Status</th><th className="w-16 px-4 py-3"/></tr></thead>
+          <tbody>{filteredUsers.map(user => {
+            return <tr key={user.user_id} className="border-b border-border">
+              <td className="px-4 py-5"><p className="font-medium">{user.display_name}</p><p className="mt-1 text-xs text-muted-foreground">{user.username}</p></td>
+              <td className="px-4"><select aria-label={`Change ${user.username} medical role`} value={user.roles[0] === 'CLINICIAN' ? 'DOCTOR' : user.roles[0] ?? 'DOCTOR'} onChange={event => void changeRole(user.user_id, event.target.value)} className="rounded-md border border-input bg-card px-2 py-1.5 text-sm"><option value="NURSE">Nurse</option><option value="DOCTOR">Doctor</option><option value="ADMIN">Administrator</option></select></td>
+              <td className="px-4"><span className={user.status === 'ACTIVE' ? 'text-success' : 'text-warning'}>{user.status === 'ACTIVE' ? 'Active' : user.status}</span></td>
+              <td className="px-4"><button type="button" disabled={user.user_id === currentUserId} title={user.user_id === currentUserId ? 'You cannot delete your own account' : 'Delete staff account'} aria-label={`Delete ${user.username}`} onClick={() => setAccountToDelete(user)} className="rounded-md p-2 text-muted-foreground hover:bg-critical-soft hover:text-critical disabled:cursor-not-allowed disabled:opacity-30"><Trash2 className="h-4 w-4"/></button></td>
+            </tr>;
+          })}</tbody>
+        </table>
+        {!filteredUsers.length && <div className="py-16 text-center text-muted-foreground"><Users className="mx-auto mb-3 h-6 w-6"/>{query ? 'No staff accounts match your search.' : 'No staff accounts yet.'}</div>}
+      </div>
+      <button onClick={() => { setShowAudit(value => !value); if (!showAudit) void refreshAudit(); }} className="mt-6 text-sm text-primary underline">{showAudit ? 'Hide audit log' : 'View audit log'}</button>
+      {showAudit && <div className="mt-3 max-h-56 overflow-auto rounded-md border border-border text-xs">{auditEvents.map(event => <div key={event.id} className="grid grid-cols-[10rem_1fr_1fr] gap-3 border-b border-border px-3 py-2"><span className="text-muted-foreground">{event.created_at}</span><span className="font-mono">{event.action}</span><span>{event.resource_type ?? 'system'}{event.resource_id ? ` / ${event.resource_id}` : ''}</span></div>)}</div>}
+    </main>
+    {adding && <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-overlay p-4" onClick={() => !busy && setAdding(false)}>
+      <section role="dialog" aria-modal="true" aria-label="Add staff" className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-lg border border-border bg-popover p-6 text-popover-foreground" onClick={event => event.stopPropagation()}>
+        <div className="flex items-center justify-between"><div><h2 className="text-lg font-semibold">Add staff</h2><p className="mt-1 text-sm text-muted-foreground">Create a staff account with clinical access.</p></div><button type="button" disabled={busy} aria-label="Close dialog" onClick={() => setAdding(false)} className="rounded-md p-2 text-muted-foreground hover:bg-accent"><X className="h-4 w-4"/></button></div>
+        <form onSubmit={create} className="mt-5 space-y-4">
+          <label className="block text-sm font-medium">Staff username<input autoComplete="username" className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3" required value={username} onChange={event => setUsername(event.target.value)}/></label>
+          <label className="block text-sm font-medium">Temporary password<input autoComplete="new-password" type="password" minLength={12} className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3" required value={password} onChange={event => setPassword(event.target.value)}/></label>
+          <label className="block text-sm font-medium">Medical role<select value={role} onChange={event => setRole(event.target.value)} className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3"><option value="NURSE">Nurse</option><option value="DOCTOR">Doctor</option><option value="ADMIN">Administrator</option></select></label>
+          {error && <p role="alert" className="text-sm text-critical">{error}</p>}
+          <button disabled={busy} className="h-11 w-full rounded-md bg-primary font-medium text-primary-foreground disabled:opacity-50">{busy ? 'Creating?' : 'Create staff account'}</button>
+        </form>
+      </section>
+    </div>}
+    {accountToDelete && <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-overlay p-4" onClick={() => !busy && setAccountToDelete(null)}>
+      <section role="dialog" aria-modal="true" aria-label="Delete staff account" className="w-full max-w-lg rounded-lg border border-border bg-popover p-6 text-popover-foreground" onClick={event => event.stopPropagation()}>
+        <div className="flex items-start justify-between gap-4"><div><h2 className="text-lg font-semibold">Delete staff account?</h2><p className="mt-3 text-sm leading-6">Delete <strong>{accountToDelete.display_name}</strong> ({accountToDelete.username})? They will lose access. Audit entries will remain with the deleted account’s identity removed.</p></div><button type="button" disabled={busy} aria-label="Close dialog" onClick={() => setAccountToDelete(null)} className="rounded-md p-2 text-muted-foreground hover:bg-accent"><X className="h-4 w-4"/></button></div>
+        {error && <p role="alert" className="mt-4 text-sm text-critical">{error}</p>}
+        <div className="mt-6 flex justify-end gap-3"><button type="button" disabled={busy} onClick={() => setAccountToDelete(null)} className="rounded-md border border-border px-4 py-2 text-sm">Cancel</button><button type="button" disabled={busy} onClick={() => void deleteAccount()} className="rounded-md bg-critical px-4 py-2 text-sm font-medium text-critical-foreground disabled:opacity-50">{busy ? 'Deleting…' : 'Delete account'}</button></div>
+      </section>
+    </div>}
   </div>;
 }

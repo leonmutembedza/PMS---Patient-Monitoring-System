@@ -52,30 +52,26 @@ export const PatientRoster: React.FC<PatientRosterProps> = ({
         <Inbox className="w-8 h-8 mb-2 text-surface-border" />
         <div className="font-mono text-xs font-semibold text-text-secondary">NO PATIENTS MATCH CURRENT FILTER</div>
         <p className="text-[11px] text-text-muted mt-1 max-w-sm">
-          No beds found with the selected acuity filter criteria. Switch back to "All Beds" to view the full roster.
+          No beds found with the selected acuity filter criteria. Clear the search and select "All Beds" to view the full roster.
         </p>
       </div>
     );
   }
 
   return (
-    <div className="flex-1 overflow-auto bg-surface-0 select-text">
-      <table className="w-full text-left border-collapse border-spacing-0">
+    <div className="min-h-0 flex-1 overflow-auto bg-surface-0 select-text">
+      <table className="w-full min-w-[820px] border-collapse text-left">
         {/* Sticky Table Header */}
-        <thead className="sticky top-0 z-20 bg-surface-1 border-b border-surface-border text-text-muted font-mono uppercase text-[9px] tracking-wider select-none">
-          <tr>
-            <th className="px-3 py-2 text-left font-medium w-16">Bed / #</th>
-            <th className="px-3 py-2 text-left font-medium min-w-[170px] max-w-[210px]">Patient</th>
-            <th className="px-3 py-2 text-center font-medium w-16">NEWS2</th>
-            <th className="px-2 py-2 text-center font-medium w-14">Trend</th>
-            <th className="px-2.5 py-2 text-right font-medium">HR (bpm)</th>
-            <th className="px-2.5 py-2 text-right font-medium">BP / MAP</th>
-            <th className="px-2.5 py-2 text-right font-medium">SpO2</th>
-            <th className="px-2.5 py-2 text-right font-medium">RR</th>
-            <th className="px-2.5 py-2 text-right font-medium">Temp</th>
-            <th className="px-3 py-2 text-left font-medium min-w-[200px]">Primary Driver</th>
-            <th className="px-3 py-2 text-left font-medium w-28">Freshness / Conf</th>
-            <th className="px-3 py-2 text-right font-medium w-16">Alert</th>
+        <thead className="sticky top-0 z-20 bg-surface-2 border-b border-surface-border text-text-muted text-[11px] font-semibold tracking-normal select-none">
+          <tr className="border-b border-surface-border">
+            <th className="w-20 px-5 py-3 text-left font-medium">Bed</th>
+            <th className="px-3 py-3 text-left font-medium">Patient</th>
+            <th className="px-3 py-3 text-center font-semibold">NEWS2 / Trend</th>
+            <th className="px-3 py-3 text-right font-semibold">HR <span className="font-normal">bpm</span></th>
+            <th className="px-3 py-3 text-right font-semibold">NIBP <span className="font-normal">mmHg</span></th>
+            <th className="px-3 py-3 text-right font-semibold">SpO₂ <span className="font-normal">%</span></th>
+            <th className="px-3 py-3 text-right font-semibold">RR <span className="font-normal">/min</span></th>
+            <th className="w-12 px-3 py-3"><span className="sr-only">Patient action</span></th>
           </tr>
         </thead>
 

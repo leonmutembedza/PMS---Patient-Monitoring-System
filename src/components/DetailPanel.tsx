@@ -99,14 +99,14 @@ export const DetailPanel: React.FC<DetailPanelProps> = ({
       className={`border-surface-border bg-surface-1 flex flex-col overflow-hidden select-text transition-all duration-300 ease-in-out ${
         isExpanded
           ? 'fixed inset-0 w-screen h-[100dvh] z-[1000] border-l-0 shadow-2xl'
-          : 'w-[450px] xl:w-[500px] border-l h-full shrink-0 z-30'
+          : 'fixed inset-y-0 right-0 z-[100] w-full max-w-[440px] shadow-xl min-[1500px]:static min-[1500px]:shadow-none border-l h-full shrink-0'
       }`}
     >
       {/* 1. Header: Patient Bed, Identity, Maximize/Minimize & Close Buttons */}
-      <div className="px-4 py-3 bg-surface-2 border-b border-surface-border flex items-start justify-between">
+      <div className="px-4 py-4 bg-surface-1 border-b border-surface-border flex items-start justify-between">
         <div>
           <div className="flex items-center space-x-2">
-            <span className="font-mono font-bold text-sm bg-surface-3 px-1.5 py-0.5 rounded-[2px] border border-surface-border text-text-primary">
+            <span className="font-mono font-bold text-sm bg-surface-2 px-2 py-1 rounded-md border border-surface-border text-text-primary">
               {patient.bed}
             </span>
             <h2 className="font-bold text-sm text-text-primary tracking-tight">

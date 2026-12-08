@@ -30,6 +30,8 @@ pub enum AuthError {
     DuplicateUsername,
     #[error("unknown role")]
     UnknownRole,
+    #[error("you cannot delete your own account")]
+    CannotDeleteSelf,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +103,10 @@ impl AuthStore {
                  status TEXT NOT NULL DEFAULT 'ACTIVE',
                  created_at TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS google_accounts (
+                 subject TEXT PRIMARY KEY NOT NULL,
+                 user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE
+             );
              CREATE TABLE IF NOT EXISTS roles (
                  id TEXT PRIMARY KEY,
                  name TEXT NOT NULL UNIQUE
@@ -159,6 +165,31 @@ impl AuthStore {
             "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, 'CLINICIAN')",
             params![Uuid::new_v4().to_string()],
         )?;
+        self.connection.execute(
+            "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, 'NURSE')",
+            params![Uuid::new_v4().to_string()],
+        )?;
+        self.connection.execute(
+            "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, 'DOCTOR')",
+            params![Uuid::new_v4().to_string()],
+        )?;
+        let clinical_role_ids = self
+            .connection
+            .prepare("SELECT id FROM roles WHERE name IN ('CLINICIAN', 'NURSE', 'DOCTOR')")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let clinical_permission_ids = self.connection.prepare(
+            "SELECT id FROM permissions WHERE (resource, action) IN (('patients','read'), ('patients','write'), ('observations','read'), ('alerts','acknowledge'), ('exports','create'))"
+        )?.query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for role_id in clinical_role_ids {
+            for permission_id in &clinical_permission_ids {
+                self.connection.execute(
+                    "INSERT OR IGNORE INTO role_permissions(role_id, permission_id) VALUES (?1, ?2)",
+                    params![role_id, permission_id],
+                )?;
+            }
+        }
         let admin_id: String =
             self.connection
                 .query_row("SELECT id FROM roles WHERE name = 'ADMIN'", [], |row| {
@@ -221,6 +252,15 @@ impl AuthStore {
     }
 
     pub fn login(&mut self, username: &str, password: &str) -> Result<UserSession, AuthError> {
+        let (id, username, name) = self.verify_password(username, password)?;
+        self.start_session(id, username, name, "LOGIN")
+    }
+
+    fn verify_password(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<(String, String, String), AuthError> {
         let row = self.connection.query_row(
             "SELECT id, username, display_name, password_hash, status FROM users WHERE username = ?1",
             params![username.trim()],
@@ -234,13 +274,48 @@ impl AuthStore {
         Argon2::default()
             .verify_password(password.as_bytes(), &parsed)
             .map_err(|_| AuthError::InvalidCredentials)?;
-        let roles = self.user_roles(&row.0)?;
-        let permissions = self.user_permissions(&row.0)?;
+        Ok((row.0, row.1, row.2))
+    }
+
+    pub fn google_login(
+        &mut self,
+        subject: &str,
+        credentials: Option<(String, String)>,
+    ) -> Result<UserSession, String> {
+        if let Some((username, password)) = credentials {
+            let (id, _, _) = self
+                .verify_password(&username, &password)
+                .map_err(|e| e.to_string())?;
+            let linked = self.connection.execute(
+                "INSERT INTO google_accounts(subject, user_id) VALUES (?1, ?2) ON CONFLICT(subject) DO UPDATE SET subject=excluded.subject WHERE google_accounts.user_id=excluded.user_id",
+                params![subject, id],
+            ).map_err(|_| "This Google account or staff account already has a link.".to_string())?;
+            if linked != 1 {
+                return Err("This Google account is already linked to another user.".into());
+            }
+        }
+        let (id, username, name) = self.connection.query_row(
+            "SELECT u.id, u.username, u.display_name FROM users u JOIN google_accounts g ON u.id=g.user_id WHERE g.subject=?1 AND u.status='ACTIVE'",
+            [subject], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        ).optional().map_err(|e| e.to_string())?.ok_or("No active staff account is linked. For first-time setup, choose Link a Google account.")?;
+        self.start_session(id, username, name, "GOOGLE_LOGIN")
+            .map_err(|e| e.to_string())
+    }
+
+    fn start_session(
+        &mut self,
+        id: String,
+        username: String,
+        name: String,
+        action: &str,
+    ) -> Result<UserSession, AuthError> {
+        let roles = self.user_roles(&id)?;
+        let permissions = self.user_permissions(&id)?;
         let session = UserSession {
             session_id: Uuid::new_v4().to_string(),
-            user_id: row.0.clone(),
-            username: row.1,
-            display_name: row.2,
+            user_id: id,
+            username,
+            display_name: name,
             roles,
             permissions,
             issued_at: now_epoch_seconds(),
@@ -248,7 +323,7 @@ impl AuthStore {
         };
         self.record_audit(
             Some(&session.user_id),
-            "LOGIN",
+            action,
             Some("users"),
             Some(&session.user_id),
         )?;
@@ -289,10 +364,9 @@ impl AuthStore {
         &self,
         username: &str,
         password: &str,
-        display_name: &str,
         role: &str,
     ) -> Result<UserSummary, AuthError> {
-        if username.trim().is_empty() || display_name.trim().is_empty() {
+        if username.trim().is_empty() {
             return Err(AuthError::MissingCredentials);
         }
         if password.chars().count() < 12 {
@@ -310,7 +384,7 @@ impl AuthStore {
         let user_id = Uuid::new_v4().to_string();
         self.connection.execute(
             "INSERT INTO users(id, username, display_name, password_hash, created_at) VALUES (?1, ?2, ?3, ?4, datetime('now'))",
-            params![user_id, username.trim(), display_name.trim(), hash_password(password)?],
+            params![user_id, username.trim(), username.trim(), hash_password(password)?],
         ).map_err(|error| if matches!(error, rusqlite::Error::SqliteFailure(_, _)) { AuthError::DuplicateUsername } else { AuthError::Database(error) })?;
         self.connection.execute(
             "INSERT INTO user_roles(user_id, role_id) VALUES (?1, ?2)",
@@ -327,7 +401,7 @@ impl AuthStore {
         Ok(UserSummary {
             user_id,
             username: username.trim().to_string(),
-            display_name: display_name.trim().to_string(),
+            display_name: username.trim().to_string(),
             status: "ACTIVE".to_string(),
             roles: vec![role.to_uppercase()],
         })
@@ -381,6 +455,33 @@ impl AuthStore {
                 .as_ref()
                 .map(|session| session.user_id.as_str()),
             "SET_USER_ROLE",
+            Some("users"),
+            Some(user_id),
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_user(&mut self, user_id: &str) -> Result<(), AuthError> {
+        let actor_id = self
+            .current_session
+            .as_ref()
+            .map(|session| session.user_id.clone());
+        if actor_id.as_deref() == Some(user_id) {
+            return Err(AuthError::CannotDeleteSelf);
+        }
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "UPDATE audit_events SET actor_user_id = NULL WHERE actor_user_id = ?1",
+            [user_id],
+        )?;
+        let deleted = transaction.execute("DELETE FROM users WHERE id = ?1", [user_id])?;
+        if deleted == 0 {
+            return Err(AuthError::InvalidCredentials);
+        }
+        transaction.commit()?;
+        self.record_audit(
+            actor_id.as_deref(),
+            "DELETE_USER",
             Some("users"),
             Some(user_id),
         )?;
@@ -508,9 +609,9 @@ mod tests {
             .unwrap();
         store.login("admin", "correct horse battery").unwrap();
         let user = store
-            .create_user("nurse", "another secure password", "Nurse", "CLINICIAN")
+            .create_user("nurse", "another secure password", "NURSE")
             .unwrap();
-        assert_eq!(user.roles, vec!["CLINICIAN"]);
+        assert_eq!(user.roles, vec!["NURSE"]);
         assert_eq!(store.list_users().unwrap().len(), 2);
         store.set_user_role(&user.user_id, "ADMIN").unwrap();
         assert_eq!(
@@ -523,6 +624,71 @@ mod tests {
                 .roles,
             vec!["ADMIN"]
         );
+    }
+
+    #[test]
+    fn administrators_can_change_roles_and_delete_staff_but_not_themselves() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store
+            .bootstrap_admin("admin", "correct horse battery", "Admin")
+            .unwrap();
+        let admin = store.login("admin", "correct horse battery").unwrap();
+        let nurse = store
+            .create_user("nurse", "another secure password", "NURSE")
+            .unwrap();
+
+        store.set_user_role(&nurse.user_id, "DOCTOR").unwrap();
+        let doctor = store
+            .list_users()
+            .unwrap()
+            .into_iter()
+            .find(|user| user.user_id == nurse.user_id)
+            .unwrap();
+        assert_eq!(doctor.roles, vec!["DOCTOR"]);
+
+        assert!(matches!(
+            store.delete_user(&admin.user_id),
+            Err(AuthError::CannotDeleteSelf)
+        ));
+        store.delete_user(&nurse.user_id).unwrap();
+        assert!(store
+            .list_users()
+            .unwrap()
+            .iter()
+            .all(|user| user.user_id != nurse.user_id));
+        assert!(store
+            .list_audit_events(20)
+            .unwrap()
+            .iter()
+            .any(|event| event.action == "DELETE_USER"));
+    }
+
+    #[test]
+    fn google_login_requires_link_and_active_local_user() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store
+            .bootstrap_admin("admin", "correct horse battery", "Admin")
+            .unwrap();
+        assert!(store.google_login("subject", None).is_err());
+        assert!(
+            store
+                .google_login("subject", Some(("admin".into(), "wrong".into())))
+                .is_err()
+        );
+        let credentials = Some(("admin".into(), "correct horse battery".into()));
+        let linked = store.google_login("subject", credentials.clone()).unwrap();
+        assert!(store.google_login("another-subject", credentials).is_err());
+        store.logout().unwrap();
+        let session = store.google_login("subject", None).unwrap();
+        assert_eq!(session.user_id, linked.user_id);
+        assert_eq!(session.roles, linked.roles);
+        store.logout().unwrap();
+        store
+            .connection
+            .execute("UPDATE users SET status='DISABLED'", [])
+            .unwrap();
+        assert!(store.google_login("subject", None).is_err());
+        assert!(store.current_session().is_none());
     }
 
     #[test]

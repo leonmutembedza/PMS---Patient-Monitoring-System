@@ -270,6 +270,7 @@ Make builds reproducible and releases safe to publish.
 
 ## Shared rules for every agent
 
+- Use Graphify to navigate the project. Start with `graphify-out/GRAPH_REPORT.md` and follow relationships in `graphify-out/graph.json`. Check the current source for changes since the graph was built.
 - Do not use real patient-identifiable data in development fixtures.
 - Do not present synthetic calculations as clinically validated decisions.
 - Preserve source provenance and uncertainty.
