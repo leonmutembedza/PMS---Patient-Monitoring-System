@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertOctagon,
   AlertTriangle,
-  Check,
   ChevronDown,
   Clock3,
   Download,
@@ -12,12 +11,17 @@ import {
   Pill,
   ShieldAlert,
   ShieldCheck,
+  Send,
+  Sparkles,
   X,
 } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { PatientSummary as Patient, PatientCohortRecord } from "../types";
 import { formatSimulationTime, getRiskLabel, getRiskLevel } from "../services/monitoringFormat";
 import { BiosignalPanel } from "./BiosignalPanel";
+import { MarkdownMessage } from "./MarkdownMessage";
+import { buildPatientInsightInput } from "../services/patientInsights";
 
 interface PatientDetailProps {
   patient: Patient;
@@ -25,23 +29,76 @@ interface PatientDetailProps {
   canAcknowledge: boolean;
   canExport: boolean;
   simulationMinute: number;
-  auditTrail: Record<string, { role: string; time: string }>;
   onClose: () => void;
   onAcknowledge: (alertId: string) => void;
   onSnooze: (alertId: string, minutes: number) => void;
   onExport: () => void;
 }
 
-type DetailTab = "overview" | "scores" | "labs" | "signals";
+type DetailTab = "overview" | "scores" | "labs" | "signals" | "insights";
+type InsightMessage = { role: "user" | "assistant"; content: string };
 
-export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simulationMinute, auditTrail, onClose, onAcknowledge, onSnooze, onExport }: PatientDetailProps) {
+const insightPrompts = [
+  { label: "Summarize current data", question: "Summarize the patient's current observations, scores, alerts, and medications." },
+  { label: "Show trends", question: "What has changed across the patient's recorded observations over time?" },
+  { label: "Explain NEWS2", question: "Explain the current NEWS2 score and which measurements contribute to it." },
+  { label: "Review labs", question: "Summarize the available lab results and identify any missing values." },
+  { label: "Alerts and medications", question: "Summarize the active alerts and recorded medication events." },
+  { label: "Check data quality", question: "What data is missing, stale, or marked as unreliable?" },
+];
+
+export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simulationMinute, onClose, onAcknowledge, onSnooze, onExport }: PatientDetailProps) {
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [expanded, setExpanded] = useState(false);
+  const [insightMessages, setInsightMessages] = useState<InsightMessage[]>([]);
+  const [insightQuestion, setInsightQuestion] = useState("");
+  const [insightError, setInsightError] = useState("");
+  const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
+  const insightRequestId = useRef(0);
+  const insightChatRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    insightRequestId.current++;
     setActiveTab("overview");
     setExpanded(false);
+    setInsightMessages([]);
+    setInsightQuestion("");
+    setInsightError("");
+    setIsGeneratingInsight(false);
   }, [patient.id]);
+
+  async function sendInsightQuestion(prompt?: string) {
+    const question = (prompt ?? insightQuestion).trim();
+    if (!question || isGeneratingInsight) return;
+    const requestId = ++insightRequestId.current;
+    const previousMessages = insightMessages;
+    const userMessage: InsightMessage = { role: "user", content: question };
+    setInsightMessages([...previousMessages, userMessage]);
+    setInsightQuestion("");
+    setIsGeneratingInsight(true);
+    setInsightError("");
+    try {
+      const result = await invoke<string>("generate_patient_insight", {
+        input: buildPatientInsightInput(patient, cohort, question, previousMessages),
+      });
+      if (insightRequestId.current === requestId) {
+        setInsightMessages((messages) => [...messages, { role: "assistant", content: result }]);
+      }
+    } catch (error) {
+      if (insightRequestId.current === requestId) {
+        setInsightError(typeof error === "string" ? error : "AI insight generation failed. Please try again.");
+        setInsightMessages((messages) => messages.filter((message) => message !== userMessage));
+        setInsightQuestion(question);
+      }
+    } finally {
+      if (insightRequestId.current === requestId) setIsGeneratingInsight(false);
+    }
+  }
+
+  useEffect(() => {
+    const chat = insightChatRef.current;
+    if (chat) chat.scrollTop = chat.scrollHeight;
+  }, [insightMessages, isGeneratingInsight]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -124,10 +181,9 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
         </div>
       </header>
 
-      {patient.active_alerts.length > 0 && (
+      {patient.active_alerts.some((alert) => !alert.acknowledged) && (
         <div className="shrink-0 space-y-2 border-b border-border bg-card p-4">
-          {patient.active_alerts.map((alert) => {
-            const audit = auditTrail[alert.id];
+          {patient.active_alerts.filter((alert) => !alert.acknowledged).map((alert) => {
             return (
               <div key={alert.id} className={`border-l-2 px-3 py-3 ${alert.severity === "CRITICAL" ? "border-critical/20 bg-critical-soft" : "border-warning/20 bg-warning-soft"}`}>
                 <div className="flex items-start gap-2.5">
@@ -138,11 +194,7 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
                   </div>
                 </div>
                 <div className="mt-3 flex items-center justify-between gap-2 pl-[26px]">
-                  {alert.acknowledged ? (
-                    <span className="flex items-center gap-1 text-xs font-medium text-success"><Check className="h-3 w-3" />Acknowledged{audit ? ` · ${audit.time}` : ""}</span>
-                  ) : (
-                    <button type="button" disabled={!canAcknowledge} onClick={() => onAcknowledge(alert.id)} className="rounded-lg bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground shadow-xs ring-1 ring-border transition-colors hover:bg-accent">Acknowledge</button>
-                  )}
+                  <button type="button" disabled={!canAcknowledge} onClick={() => onAcknowledge(alert.id)} className="rounded-lg bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground shadow-xs ring-1 ring-border transition-colors hover:bg-accent">Acknowledge</button>
                   <select disabled={!canAcknowledge} value="" onChange={(event) => { const minutes = Number(event.target.value); if (minutes) onSnooze(alert.id, minutes); }} className="rounded-lg border border-border bg-card px-2 py-1.5 text-xs text-muted-foreground outline-none" aria-label={`Snooze ${alert.title}`}>
                     <option value="" disabled>Snooze</option>
                     <option value="15">15 minutes</option>
@@ -163,6 +215,7 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
             ["scores", "NEWS2"],
             ["labs", "Labs & meds"],
             ["signals", "Signals"],
+            ["insights", "AI insights"],
           ] as Array<[DetailTab, string]>).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={activeTab === id} onClick={() => setActiveTab(id)} className={`rounded-none border-b-2 px-3 py-3 text-xs font-medium transition-colors ${activeTab === id ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{label}</button>
           ))}
@@ -280,6 +333,35 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
           )}
 
           {activeTab === "signals" && <BiosignalPanel patient={patient} simulationMinute={simulationMinute} />}
+
+          {activeTab === "insights" && (
+            <section className="space-y-4" aria-label="AI patient insights">
+              <div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-primary"/><h3 className="text-sm font-semibold">Ask about this patient</h3></div>
+              <div className="flex flex-wrap gap-2" aria-label="Suggested patient data questions">
+                {insightPrompts.map(({ label, question }) => (
+                  <button key={label} type="button" onClick={() => void sendInsightQuestion(question)} disabled={isGeneratingInsight} className="rounded-full border border-border bg-surface-2 px-3 py-1.5 text-xs text-text-primary transition hover:border-primary/40 hover:bg-surface-3 disabled:cursor-wait disabled:opacity-50">
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div ref={insightChatRef} className="flex min-h-48 max-h-[42vh] flex-col gap-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-4" aria-live="polite">
+                {insightMessages.length === 0 && <p className="m-auto max-w-xs text-center text-sm text-muted-foreground">Ask a question about the current observations, labs, or NEWS2 score.</p>}
+                {insightMessages.map((message, index) => (
+                  <div key={`${index}-${message.role}`} className={`max-w-[90%] rounded-xl px-3 py-2 text-sm leading-5 ${message.role === "user" ? "ml-auto whitespace-pre-wrap bg-primary text-primary-foreground" : "mr-auto bg-surface-2 text-text-primary"}`}>
+                    {message.role === "assistant" ? <MarkdownMessage content={message.content} /> : message.content}
+                  </div>
+                ))}
+                {isGeneratingInsight && <p className="mr-auto text-xs text-muted-foreground">Thinking…</p>}
+              </div>
+              <form onSubmit={(event) => { event.preventDefault(); void sendInsightQuestion(); }} className="flex items-end gap-2">
+                <textarea value={insightQuestion} onChange={(event) => setInsightQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendInsightQuestion(); } }} maxLength={1000} rows={2} placeholder="Ask a question…" aria-label="Ask about patient data" className="min-h-11 flex-1 resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm text-text-primary outline-none placeholder:text-muted-foreground focus:border-primary" />
+                <button type="submit" disabled={isGeneratingInsight || !insightQuestion.trim()} aria-label="Send question" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+                  <Send className="h-4 w-4" />
+                </button>
+              </form>
+              {insightError && <p role="alert" className="rounded-lg border border-critical/25 bg-critical-soft p-3 text-xs leading-5 text-critical">{insightError}</p>}
+            </section>
+          )}
         </div>
       </div>
     </aside>

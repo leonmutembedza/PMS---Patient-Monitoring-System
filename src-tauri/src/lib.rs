@@ -1,3 +1,4 @@
+mod ai_insights;
 mod auth;
 mod clinical;
 mod data;
@@ -31,6 +32,23 @@ fn require_permission(
         let _ = store.record_security_event("AUTHORIZATION_DENIED", resource, action);
         Err(format!("permission denied: {resource}:{action}"))
     }
+}
+
+#[tauri::command]
+async fn generate_patient_insight(
+    input: ai_insights::PatientInsightInput,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<String, String> {
+    require_permission(&auth, "patients", "read")?;
+    auth.lock()
+        .map_err(|_| "authentication state is unavailable".to_string())?
+        .record_security_event(
+            "AI_INSIGHT_REQUESTED",
+            "external_ai",
+            "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free",
+        )
+        .map_err(|error| error.to_string())?;
+    ai_insights::generate_patient_insight(input).await
 }
 
 #[tauri::command]
@@ -256,6 +274,7 @@ pub fn run() {
             set_user_role,
             delete_user,
             list_audit_events,
+            generate_patient_insight,
             get_ward_state,
             get_patient_details,
             set_playback,

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { cycleAppearance, readAppearance, shouldCycleAppearance } from './src/services/appearance';
 import { getHighRiskPatients, getPatientDepartment } from './src/services/highRiskPatients';
-import type { PatientAlert, PatientSummary } from './src/types';
+import { buildPatientInsightInput } from './src/services/patientInsights';
+import { MarkdownMessage } from './src/components/MarkdownMessage';
+import type { PatientAlert, PatientCohortRecord, PatientSummary } from './src/types';
 
 let passed = 0;
 
@@ -16,14 +20,47 @@ function patient(id: string, score: number, active_alerts: PatientAlert[] = [], 
     id,
     name: `Patient ${id}`,
     bed: `B-${id}`,
+    age: 64,
+    gender: 'F',
     department,
+    admission_diagnosis: 'synthetic diagnosis text',
     active_alerts,
-    current_snapshot: { news2: { total: score } },
+    previous_score: score - 1,
+    trend_direction: 'DETERIORATING',
+    current_snapshot: {
+      time_offset_min: 30,
+      vitals: {
+        heart_rate: 82, resp_rate: 16, systolic_bp: 120, diastolic_bp: 78,
+        mean_arterial_pressure: 92, spo2: 97, temp_c: 37, on_supplemental_o2: false,
+        consciousness: 'ALERT',
+      },
+      labs: { lactate: 1.2, wbc: 7, creatinine: 0.9, platelets: 220, bilirubin: 0.8, ph: 7.4 },
+      news2: {
+        total: score, hr_score: 0, rr_score: 0, sbp_score: 0,
+        spo2_score: 0, temp_score: 0, o2_score: 0,
+        consciousness_score: 0, risk_tier: score >= 7 ? 'HIGH' : 'LOW',
+      },
+      sofa_est: 1,
+      confidence: 'HIGH',
+      staleness_minutes: 5,
+      contributing_factors: [],
+    },
   } as PatientSummary;
 }
 
 function alert(id: string, severity: PatientAlert['severity'], acknowledged = false): PatientAlert {
-  return { id, severity, acknowledged, title: `Alert ${id}` } as PatientAlert;
+  return {
+    id,
+    patient_id: 'private-patient-id',
+    bed_number: 'private-bed',
+    patient_name: 'Private Patient Name',
+    severity,
+    acknowledged,
+    title: `${severity} alert`,
+    explanation: 'Synthetic alert explanation',
+    timestamp_min: 30,
+    snoozed_until_min: null,
+  };
 }
 
 console.log('=== RUNNING UI LOGIC TEST SUITE ===');
@@ -70,9 +107,61 @@ test('high risk list includes NEWS2 seven or above and unacknowledged critical a
   assert.equal(results[1].alert?.id, 'critical');
 });
 
+test('acknowledged critical NEWS2 alerts leave the high risk notification list', () => {
+  const acknowledgedCritical = patient('acknowledged-critical', 8, [alert('critical-ack', 'CRITICAL', true)]);
+  assert.deepEqual(getHighRiskPatients([acknowledgedCritical]), []);
+});
+
 test('patient selection resolves department and defaults missing department to ICU', () => {
   assert.equal(getPatientDepartment(patient('ward', 8, [], 'WARD')), 'WARD');
   assert.equal(getPatientDepartment(patient('default', 8)), 'ICU');
 });
 
-console.log(`\n=== RESULTS: ${passed} / 5 TESTS PASSED ===\n`);
+test('AI insight payload includes clinical context but excludes patient identifiers', () => {
+  const source = patient('private-id', 7, [alert('private-alert-id', 'CRITICAL')], 'ICU');
+  const cohort = {
+    id: source.id,
+    bed: source.bed,
+    name: source.name,
+    age: source.age,
+    gender: source.gender,
+    department: source.department,
+    admission_diagnosis: source.admission_diagnosis,
+    baseline_trajectory: [source.current_snapshot],
+    medications: [{ time_offset_min: 0, name: 'Norepinephrine', dose: '0.05 mcg/kg/min', route: 'IV', category: 'VASOPRESSOR' }],
+  } satisfies PatientCohortRecord;
+  const payload = buildPatientInsightInput(source, cohort, 'Summarize the patient data', []);
+  const serialized = JSON.stringify(payload);
+
+  assert.deepEqual(Object.keys(payload).sort(), ['clinicalContext', 'history', 'question']);
+  assert.equal(payload.clinicalContext.currentSnapshot.vitals.heart_rate, 82);
+  assert.equal(payload.clinicalContext.currentSnapshot.news2.total, 7);
+  assert.equal(payload.clinicalContext.trendDirection, 'DETERIORATING');
+  assert.equal(payload.clinicalContext.admissionDiagnosis, source.admission_diagnosis);
+  assert.equal(payload.clinicalContext.activeAlerts[0].severity, 'CRITICAL');
+  assert.equal(payload.clinicalContext.activeAlerts[0].explanation, 'Synthetic alert explanation');
+  assert.equal(payload.clinicalContext.trajectory.length, 1);
+  assert.equal(payload.clinicalContext.medications[0].name, 'Norepinephrine');
+  assert.equal(serialized.includes(source.name), false);
+  assert.equal(serialized.includes(source.id), false);
+  assert.equal(serialized.includes(source.bed), false);
+  assert.equal(serialized.includes(String(source.age)), false);
+  assert.equal(serialized.includes(source.active_alerts[0].id), false);
+  assert.equal(serialized.includes(cohort.medications[0].name), true);
+  assert.equal(serialized.includes('private-patient-id'), false);
+  assert.equal(serialized.includes('private-bed'), false);
+  assert.equal(serialized.includes('Private Patient Name'), false);
+  assert.equal(serialized.includes(String(source.age)), false);
+});
+
+test('AI chat renders Markdown headings, emphasis, lists, rules, and tables as formatted content', () => {
+  const markup = renderToStaticMarkup(createElement(MarkdownMessage, { content: '## **Current data**\n\n---\n\n- Heart rate: **82**\n\n| Measure | Value |\n| --- | --- |\n| NEWS2 | 7 |' }));
+
+  assert.match(markup, /<h4[^>]*><strong[^>]*>Current data<\/strong><\/h4>/);
+  assert.match(markup, /<hr/);
+  assert.match(markup, /<ul/);
+  assert.match(markup, /<table/);
+  assert.doesNotMatch(markup, /##|\*\*/);
+});
+
+console.log(`\n=== RESULTS: ${passed} / 8 TESTS PASSED ===\n`);

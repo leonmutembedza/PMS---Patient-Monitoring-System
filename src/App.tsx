@@ -80,7 +80,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
 
   // PMS: Left-Hand Collapsible Department Navigation State
   const [selectedDepartment, setSelectedDepartment] = useState<DepartmentId>('ICU');
-  const [workspace, setWorkspace] = useState<'overview' | 'department'>('department');
+  const [workspace, setWorkspace] = useState<'overview' | 'department'>('overview');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
   // Safety UX: Sort freezing to avoid jumpy layouts during clinician interaction
@@ -317,7 +317,12 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (activeDialog === 'SEARCH_PATIENT' && e.key === 'Escape') setActiveDialog(null);
-      if (activeDialog || isAdminPanelOpen || e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
+      const target = e.target;
+      const isInteractiveTarget = target instanceof HTMLElement && (
+        target.isContentEditable ||
+        Boolean(target.closest('input, textarea, select, button, [role="textbox"]'))
+      );
+      if (activeDialog || isAdminPanelOpen || isInteractiveTarget) {
         return;
       }
 
@@ -498,7 +503,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
               hasDepartmentFeed={departmentCounts[selectedDepartment]?.hasData ?? false}
             />
 
-            {selectedPatient && <PatientDetail patient={selectedPatient} cohort={cohorts[selectedPatient.id]} simulationMinute={simulationMinute} auditTrail={auditTrail}
+            {selectedPatient && <PatientDetail patient={selectedPatient} cohort={cohorts[selectedPatient.id]} simulationMinute={simulationMinute}
               canAcknowledge={session.permissions.includes('alerts:acknowledge')} canExport={session.permissions.includes('exports:create')}
               onClose={() => setSelectedPatientId(null)} onAcknowledge={handleAcknowledge} onSnooze={handleSnooze}
               onExport={() => exportPatientCsv(selectedPatient, currentDeptMeta.name, simulationMinute)} />}

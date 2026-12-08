@@ -135,3 +135,16 @@ Configure a **Desktop app** OAuth client in Google Cloud for this deployment. Co
 Set `PMS_GOOGLE_CLIENT_ID` in the environment of the desktop app. If the downloaded desktop client configuration includes a client secret, also set `PMS_GOOGLE_CLIENT_SECRET`. Restart PMS after changing these settings. Keep the downloaded configuration outside the repository.
 
 On first use, enter your existing PMS username and password, select **Link a Google account**, and click **Continue with Google**. Choose your account in the browser and return to PMS. Subsequent sign-ins on that PMS database need only **Continue with Google**. The account keeps its local staff roles and password login. PMS stores the Google account identifier locally and discards the Google access token after checking the identity.
+
+## AI patient chat (demonstration only)
+
+The patient detail panel includes an optional **AI insights** chat. When a staff member asks a question, PMS sends the selected patient's current and historical observations, labs, NEWS2 and SOFA estimates, contributing factors, admission diagnosis, department, active alert details, medication events, and recent chat turns to OpenRouter. Direct identifiers and demographics (name, record ID, bed, age, and gender) are excluded. Requests are not stored by PMS. Do not send real patient records to this demonstration feature.
+
+AI access uses OpenRouter's free `nvidia/nemotron-3-ultra-550b-a55b:free` model. Free endpoint limits and availability can change. Create an API key in [OpenRouter](https://openrouter.ai/settings/keys) and set `OPENROUTER_API_KEY` in the environment used to launch PMS. For a PowerShell development session:
+
+```powershell
+$env:OPENROUTER_API_KEY = "your-api-key"
+npm run tauri dev
+```
+
+The OpenRouter free endpoint explicitly prohibits sending personal data. PMS currently uses synthetic demonstration data; do not connect this feature to real patient records. The generated text is not clinically validated and is not diagnosis or care guidance. Independently review the source data. This feature is not for clinical use.

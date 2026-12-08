@@ -278,3 +278,9 @@ Make builds reproducible and releases safe to publish.
 - Keep platform-specific code isolated behind adapters or configuration.
 - Update documentation when setup, data contracts, or release behavior changes.
 - Do not commit generated build output, `graphify-out/`, credentials, or downloaded datasets.
+
+## Context handoff
+
+- Before a long task approaches a context boundary, create or update the root `HANDOFF.md` with the goal, verified facts, decisions, changed files, test/build results, uncommitted work, blockers, and exact next steps. Never put secrets or patient data in the handoff.
+- Treat automatic context compaction as platform-controlled. Preserve task continuity in `HANDOFF.md` instead of relying on compressed conversation memory; on continuation, read the handoff and verify its claims against the current workspace and Git state.
+- When the user requests a new chat, prepare the handoff first. If conversation creation is unavailable, state that plainly and leave `HANDOFF.md` ready for the user to open or paste into the new chat; never claim a chat was created.
