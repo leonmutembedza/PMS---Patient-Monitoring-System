@@ -331,7 +331,7 @@ mod tests {
             "error": {"code": 429, "message": "Free model rate limit reached"}
         });
         assert_eq!(
-            provider_error(&body).as_deref(),
+            provider_error(&body, "OpenRouter").as_deref(),
             Some("OpenRouter error (429): Free model rate limit reached")
         );
         assert_eq!(response_content(&body), None);
@@ -346,7 +346,7 @@ mod tests {
             }]
         });
         assert_eq!(
-            provider_error(&body).as_deref(),
+            provider_error(&body, "OpenRouter").as_deref(),
             Some("OpenRouter error (503): Provider temporarily unavailable")
         );
     }
