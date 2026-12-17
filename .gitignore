@@ -28,3 +28,6 @@ src-tauri/target/
 *.njsproj
 *.sln
 *.sw?
+
+# Local Remotion demo
+/docs/pms-video-remotion-project/
