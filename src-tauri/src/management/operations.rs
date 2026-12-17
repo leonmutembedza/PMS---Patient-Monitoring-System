@@ -90,6 +90,42 @@ pub(super) fn apply(rows: &mut Vec<Value>, ctx: &Context, action: &str, data: &V
             find_mut(rows,"prescription",&id)?["status"]=json!(if dispensing {"Dispensed"} else {"Administered"});
             event
         }
+        "laboratory.request" => {
+            authorize(ctx,&["DOCTOR","CLINICIAN"])?;
+            let visit=open_visit(rows,&required(data,"encounterId")?)?;
+            json!({"kind":"lab","patientId":visit["patientId"],"encounterId":visit["id"],
+                "name":required(data,"name")?,"status":"Requested"})
+        }
+        "laboratory.collect" | "laboratory.verify" | "laboratory.result" => {
+            authorize(ctx,&["LAB_TECH"])?;
+            let lab=find_mut(rows,"lab",&required(data,"id")?)?;
+            let mut event=json!({"kind":"result","labId":lab["id"],"patientId":lab["patientId"],
+                "encounterId":lab["encounterId"],"name":lab["name"]});
+            match (action,lab["status"].as_str()) {
+                ("laboratory.collect",Some("Requested")) => {
+                    event["stage"]=json!("Collected");
+                    lab["collectedAt"]=json!(ctx.now);
+                }
+                ("laboratory.verify",Some("Reported")) => {
+                    event["stage"]=json!("Verified");
+                    event["resultId"]=lab["resultId"].clone();
+                }
+                ("laboratory.result",Some("Collected" | "Verified")) => {
+                    for key in ["value","units","reference","source"] {
+                        event[key]=json!(required(data,key)?);
+                    }
+                    if lab["status"]=="Verified" {
+                        event["amendment"]=json!(required(data,"amendment")?);
+                        event["replaces"]=lab["resultId"].clone();
+                    }
+                    lab["resultId"]=json!(ctx.id);
+                    event["stage"]=json!("Reported");
+                }
+                _ => return Err("Invalid laboratory transition".into()),
+            }
+            lab["status"]=event["stage"].clone();
+            event
+        }
         _ => return Err("Unsupported operation".into()),
     };
     entry["id"] = json!(ctx.id);
@@ -159,4 +195,22 @@ fn dispense_once_then_administer() {
     apply(&mut rows,&nurse,"prescriptions.administer",&data).unwrap();
     assert_eq!(rows[0]["quantity"],1);
     assert_eq!(rows[2]["status"],"Administered");
+}
+
+#[test]
+fn results_require_units_and_reverification_after_amendment() {
+    let mut rows=vec![json!({"kind":"lab","id":"l","status":"Requested"})];
+    let mut data=json!({"id":"l","value":"demo","reference":"test","source":"fixture"});
+    assert!(apply(&mut rows,&demo(),"laboratory.verify",&data).is_err());
+    apply(&mut rows,&demo(),"laboratory.collect",&data).unwrap();
+    assert!(apply(&mut rows,&demo(),"laboratory.result",&data).is_err());
+    data["units"]=json!("unit");
+    apply(&mut rows,&demo(),"laboratory.result",&data).unwrap();
+    apply(&mut rows,&demo(),"laboratory.verify",&data).unwrap();
+    assert!(apply(&mut rows,&demo(),"laboratory.result",&data).is_err());
+    data["amendment"]=json!("Correction");
+    data["value"]=json!("revised");
+    apply(&mut rows,&demo(),"laboratory.result",&data).unwrap();
+    assert_eq!(rows[2]["value"],"demo");
+    assert_eq!(rows[0]["status"],"Reported");
 }

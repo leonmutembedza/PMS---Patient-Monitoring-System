@@ -40,6 +40,23 @@ export function Operations(props:PageProps) {
       <Table rows={[...records('dispense'),...records('administration')]} columns={['patient','kind','name','dose','batch','at','actor']}/>
     </>;
   }
+  if (page==='laboratory') {
+    const labs=records('lab');
+    const editable=labs.filter(l=>['Collected','Verified'].includes(l.status));
+    return <>
+      {can('DOCTOR','CLINICIAN') && (Object.keys(visits).length
+        ? <Form title="Request a laboratory test" fields={{encounterId:visits,name:'text'}} onSave={d=>run('laboratory.request',d)}/>
+        : <p>Start an encounter before requesting a test.</p>)}
+      <h3>Investigations</h3>
+      <Table rows={labs.map(l=>({...l,test:l.id.slice(0,8)}))} columns={['test','name','patient','status','at','collectedAt','actor']}
+        actions={r=>can('LAB_TECH')&&(r.status==='Requested'?action(props,r,'collect'):r.status==='Reported'?verifyResult(props,r):null)}/>
+      {can('LAB_TECH') && editable.length>0 && <Form title="Report result or amend a verified result"
+        fields={{id:options(editable,l=>[l.id.slice(0,8),l.name,l.patient,l.status].join(' · ')),value:'text',units:'text',reference:'text',source:'text','?amendment':'text'}}
+        onSave={d=>run('laboratory.result',d)}/>}
+      <h3>Collection, results and verification history</h3>
+      <Table rows={records('result').map(l=>({...l,test:l.labId.slice(0,8)}))} columns={['test','patient','name','stage','value','units','reference','source','amendment','at','actor']}/>
+    </>;
+  }
   return null;
 }
 
@@ -51,4 +68,12 @@ function stockAlerts(b:Row) {
 
 function action({run,page}:PageProps,r:Row,name:string) {
   return <button type="button" onClick={()=>void run(page+'.'+name,{id:r.id})}>{name[0].toUpperCase()+name.slice(1)}</button>;
+}
+
+function verifyResult({rows,run}:PageProps,lab:Row) {
+  const result=rows.find(r=>r.id===lab.resultId);
+  if (!result) return null;
+  return <button type="button" onClick={()=>void run('laboratory.verify',{id:lab.id})}>
+    Verify {result.value} {result.units}
+  </button>;
 }
