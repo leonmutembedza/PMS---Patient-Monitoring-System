@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { type PageProps, type Row, Form, Table } from './shared';
 
 const patientFields = {
@@ -8,12 +8,13 @@ const patientFields = {
   '?duplicateReview': ['Separate patient'],
 };
 
-function Profile({rows, run, openMonitor, patient}: PageProps & {patient: Row}) {
+function Profile({rows, run, openMonitor, patient, role, monitorPatients}: PageProps & {patient: Row}) {
   const [tab, setTab] = useState('Overview');
   const related = rows.filter(r => r.patientId === patient.id);
-  const tabs: Record<string, string> = {
-    Visits: 'encounter', Medications: 'prescription', Labs: 'lab', Documents: 'document', Billing: 'invoice',
-  };
+  const tabs: Record<string, string> = clinical(role) ? {
+    Visits: 'encounter', Medications: 'prescription', Labs: 'lab', Documents: 'document',
+  } : {};
+  if (role === 'ADMIN') tabs.Billing = 'invoice';
   return <section className="mg-card">
     <h2>{patient.name} · {patient.mrn}</h2>
     <div className="mg-actions">
@@ -24,19 +25,19 @@ function Profile({rows, run, openMonitor, patient}: PageProps & {patient: Row}) 
       <dl className="mg-grid">{Object.entries(patient).filter(([key, value]) =>
         ['dob', 'phone', 'sex', 'emergencyContact', 'email', 'address', 'careTeam', 'insurance', 'policy', 'coverageUntil'].includes(key) && value
       ).map(([key, value]) => <div key={key}><dt>{key.replace(/[A-Z]/g, c => ' ' + c).toUpperCase()}</dt><dd>{value}</dd></div>)}</dl>
-      {patient.status !== 'Archived' && patient.monitorId && openMonitor ?
-        <button onClick={() => openMonitor(patient.monitorId)}>Open monitoring</button> : <p>No monitoring data available.</p>}
+      {clinical(role) && (patient.status !== 'Archived' && patient.monitorId && monitorPatients[patient.monitorId] && openMonitor ?
+        <button onClick={() => openMonitor(patient.monitorId)}>Open monitoring</button> : <p>No monitoring data available.</p>)}
       {patient.status !== 'Archived' && <details>
         <summary>Edit registration</summary>
         <Form title="Edit registration" initial={patient} fields={patientFields}
           onSave={data => run('patients.edit', {...data, id: patient.id})} />
       </details>}
-      <button onClick={() => run(patient.status === 'Archived' ? 'patients.restore' : 'patients.archive', {id:patient.id})}>
+      {clinical(role) && <button onClick={() => run(patient.status === 'Archived' ? 'patients.restore' : 'patients.archive', {id:patient.id})}>
         {patient.status === 'Archived' ? 'Restore patient' : 'Archive patient'}
-      </button>
+      </button>}
     </> : <Table columns={['when', 'kind', 'detail', 'status']}
       rows={related.filter(r => tab === 'Timeline' || r.kind === tabs[tab]).map(r => ({
-        ...r, when: r.created || r.arrived || r.start || r.date || '',
+        ...r, when: String(r.created || r.arrived || r.start || r.date || ''),
         detail: r.kind === 'invoice' ? '$' + (r.total / 100).toFixed(2) : r.name || r.reason || r.provider || r.text || r.event || '',
       })).sort((a,b) => b.when.localeCompare(a.when))} />}
   </section>;
@@ -148,11 +149,16 @@ function Schedule({rows, run}: PageProps) {
 }
 
 function WaitingRoom({rows, run, role}: PageProps) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
   const patients = patientOptions(rows);
   const waiting = rows.filter(r => r.kind === 'queue' && ['Waiting','Called','Consultation'].includes(r.status))
     .sort((a,b) => Number(!!b.priority)-Number(!!a.priority) || a.number-b.number)
     .map((r):Row => ({...r, patient:patients[r.patientId], arrival: new Date(r.arrived).toLocaleTimeString(),
-      wait: r.status === 'Consultation' ? '—' : Math.max(0,Math.floor((Date.now()-Date.parse(r.arrived))/60000)) + ' min'}));
+      wait: r.status === 'Consultation' ? '—' : Math.max(0,Math.floor((now-Date.parse(r.arrived))/60000)) + ' min'}));
   const next = waiting.find(r => r.status === 'Waiting');
   return <>
     <Form title="Walk-in check-in" fields={{patientId:patients}} submit="Join queue" onSave={d => run('queue.walkin',d)} />

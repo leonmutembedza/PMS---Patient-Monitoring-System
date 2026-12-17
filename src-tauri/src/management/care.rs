@@ -51,6 +51,12 @@ fn save_patient(
     let name = required(data, "name")?;
     let dob = required(data, "dob")?;
     validate_day(&dob)?;
+    if let Some(until) = data["coverageUntil"].as_str().filter(|s| !s.is_empty()) {
+        validate_day(until)?;
+        if until < dob.as_str() {
+            return Err("Insurance coverage cannot end before birth".into());
+        }
+    }
     if ctx.now.get(..10).is_some_and(|today| dob.as_str() > today) {
         return Err("Date of birth cannot be in the future".into());
     }
@@ -122,6 +128,12 @@ pub(super) fn apply(
             save_patient(rows, ctx, data, action == "patients.edit")
         }
         "patients.archive" | "patients.restore" => {
+            if !matches!(
+                ctx.role.as_str(),
+                "ADMIN" | "DOCTOR" | "NURSE" | "CLINICIAN"
+            ) {
+                return Err("Clinical permission required".into());
+            }
             let id = required(data, "id")?;
             if action == "patients.archive"
                 && rows.iter().any(|r| {
@@ -178,9 +190,15 @@ mod registry_tests {
         let mut edit = data;
         edit["id"] = json!("test");
         edit["name"] = json!("Changed");
+        edit["coverageUntil"] = json!("1999-12-31");
+        assert!(apply(&mut rows, &ctx, "patients.edit", &edit).is_err());
+        edit["coverageUntil"] = json!("2027-01-01");
         apply(&mut rows, &ctx, "patients.edit", &edit).unwrap();
         assert_eq!(rows[0]["mrn"], "MRN-TEST");
         assert_eq!(rows[0]["name"], "Changed");
+        ctx.role = "RECEPTIONIST".into();
+        assert!(apply(&mut rows, &ctx, "patients.archive", &edit).is_err());
+        ctx.role = "ADMIN".into();
         apply(&mut rows, &ctx, "patients.archive", &edit).unwrap();
         let patient = json!({"patientId":"test"});
         assert!(active_patient(&rows, &patient).is_err());
