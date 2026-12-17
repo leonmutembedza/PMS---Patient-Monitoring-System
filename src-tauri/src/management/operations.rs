@@ -57,6 +57,39 @@ pub(super) fn apply(rows: &mut Vec<Value>, ctx: &Context, action: &str, data: &V
             json!({"kind":"movement","batchId":batch["id"],"batch":batch["batch"],"movement":movement,
                 "change":delta,"balance":batch["quantity"],"reason":reason})
         }
+        "prescriptions.order" => {
+            authorize(ctx,&["DOCTOR","CLINICIAN"])?;
+            let visit = open_visit(rows,&required(data,"encounterId")?)?;
+            let batch = find_mut(rows,"batch",&required(data,"batchId")?)?;
+            usable(batch,ctx)?;
+            json!({"kind":"prescription","patientId":visit["patientId"],"encounterId":visit["id"],
+                "batchId":batch["id"],"batch":batch["batch"],"name":batch["name"],"strength":batch["strength"],
+                "dose":required(data,"dose")?,"quantity":count(data,"quantity")?,"status":"Ordered"})
+        }
+        "prescriptions.dispense" | "prescriptions.administer" => {
+            let dispensing=action=="prescriptions.dispense";
+            authorize(ctx, if dispensing { &["PHARMACIST"] } else { &["NURSE","DOCTOR","CLINICIAN"] })?;
+            let id=required(data,"id")?;
+            let order=find_mut(rows,"prescription",&id)?.clone();
+            let expected=if dispensing {"Ordered"} else {"Dispensed"};
+            if order["status"]!=expected {return Err(format!("Expected {expected} prescription"));}
+            open_visit(rows,&required(&order,"encounterId")?)?;
+            let batch=find_mut(rows,"batch",&required(&order,"batchId")?)?;
+            usable(batch,ctx)?;
+            let mut event=json!({"kind":"administration","prescriptionId":id,"name":order["name"],"dose":order["dose"],
+                "patientId":order["patientId"],"encounterId":order["encounterId"],"batch":batch["batch"]});
+            if dispensing {
+                let quantity=order["quantity"].as_i64().filter(|n| *n>0).ok_or("Invalid quantity")?;
+                change_stock(batch,-quantity)?;
+                event["kind"]=json!("dispense");
+                event["movement"]=json!("Dispense");
+                event["change"]=json!(-quantity);
+                event["balance"]=batch["quantity"].clone();
+                event["reason"]=json!("Prescription");
+            }
+            find_mut(rows,"prescription",&id)?["status"]=json!(if dispensing {"Dispensed"} else {"Administered"});
+            event
+        }
         _ => return Err("Unsupported operation".into()),
     };
     entry["id"] = json!(ctx.id);
@@ -92,4 +125,38 @@ fn stock_limits_and_expired_batches() {
     apply(&mut rows,&demo(),"inventory.move",&issue).unwrap();
     assert_eq!(rows[0]["quantity"],0);
     assert_eq!(rows[1]["change"],-2);
+}
+
+fn authorize(ctx:&Context,roles:&[&str])->Result<(),String> {
+    if ctx.role!="ADMIN" && !roles.contains(&ctx.role.as_str()) { return Err("Action not permitted".into()); }
+    Ok(())
+}
+
+fn open_visit(rows:&mut [Value], id:&str)->Result<Value,String> {
+    let visit=find_mut(rows,"encounter",id)?;
+    if visit["status"]!="Open" && visit["status"]!="Admitted" { return Err("Active encounter required".into()); }
+    Ok(visit.clone())
+}
+
+fn usable(batch:&Value,ctx:&Context)->Result<(),String> {
+    if batch["expiry"].as_str().unwrap_or("")<today(ctx) {return Err("Expired batch".into());}
+    Ok(())
+}
+
+#[test]
+fn dispense_once_then_administer() {
+    let mut rows=vec![json!({"kind":"batch","id":"b","expiry":"2027-01-01","quantity":3}),
+        json!({"kind":"encounter","id":"e","patientId":"p","status":"Open"})];
+    let order=json!({"batchId":"b","encounterId":"e","quantity":"2","dose":"Demo"});
+    apply(&mut rows,&demo(),"prescriptions.order",&order).unwrap();
+    let data=json!({"id":"new"});
+    let mut nurse=demo();
+    nurse.role="NURSE".into();
+    assert!(apply(&mut rows,&nurse,"prescriptions.dispense",&data).is_err());
+    assert!(apply(&mut rows,&nurse,"prescriptions.administer",&data).is_err());
+    apply(&mut rows,&demo(),"prescriptions.dispense",&data).unwrap();
+    assert!(apply(&mut rows,&demo(),"prescriptions.dispense",&data).is_err());
+    apply(&mut rows,&nurse,"prescriptions.administer",&data).unwrap();
+    assert_eq!(rows[0]["quantity"],1);
+    assert_eq!(rows[2]["status"],"Administered");
 }

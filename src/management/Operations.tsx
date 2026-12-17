@@ -19,6 +19,27 @@ export function Operations(props:PageProps) {
       <Table rows={rows.filter(r=>r.kind==='movement'||r.kind==='dispense')} columns={['at','batch','movement','change','balance','reason','actor']}/>
     </>;
   }
+  const {role}=props;
+  const can=(...roles:string[])=>role==='ADMIN'||roles.includes(role);
+  const patients=options(rows.filter(r=>r.kind==='patient'),p=>p.name+' · '+p.mrn);
+  const visits=options(rows.filter(r=>r.kind==='encounter'&&['Open','Admitted'].includes(r.status)),
+    e=>patients[e.patientId]+' · '+e.id.slice(0,8));
+  const records=(kind:string)=>rows.filter(r=>r.kind===kind).map((r):Row=>({...r,patient:patients[r.patientId]}));
+  if (page==='prescriptions') {
+    const batches=options(records('batch').filter(b=>b.quantity>0 && !stockAlerts(b).includes('Expired')),
+      b=>[b.name,b.strength,b.form,b.batch].join(' · '));
+    return <>
+      {can('DOCTOR','CLINICIAN') && (Object.keys(visits).length && Object.keys(batches).length
+        ? <Form title="Order medication" fields={{encounterId:visits,batchId:batches,dose:'text',quantity:'number'}} onSave={d=>run('prescriptions.order',d)}/>
+        : <p>Orders require an open encounter and unexpired stock.</p>)}
+      <h3>Prescriptions</h3>
+      <Table rows={records('prescription')} columns={['patient','name','strength','batch','dose','quantity','status','actor','at']} actions={r=>
+        r.status==='Ordered'&&can('PHARMACIST') ? action(props,r,'dispense') :
+        r.status==='Dispensed'&&can('NURSE','DOCTOR','CLINICIAN') ? action(props,r,'administer') : null}/>
+      <h3>Dispensing and administration history</h3>
+      <Table rows={[...records('dispense'),...records('administration')]} columns={['patient','kind','name','dose','batch','at','actor']}/>
+    </>;
+  }
   return null;
 }
 
@@ -26,4 +47,8 @@ function stockAlerts(b:Row) {
   const days = Math.ceil((Date.parse(b.expiry)-Date.now())/86400000);
   return [b.quantity===0?'Out of stock':b.quantity<=b.reorderAt?'Low stock':'',
     days<0?'Expired':days<=30?'Expires soon':''].filter(Boolean).join(' · ') || 'In stock';
+}
+
+function action({run,page}:PageProps,r:Row,name:string) {
+  return <button type="button" onClick={()=>void run(page+'.'+name,{id:r.id})}>{name[0].toUpperCase()+name.slice(1)}</button>;
 }
