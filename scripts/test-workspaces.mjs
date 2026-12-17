@@ -1,0 +1,78 @@
+// Run after npm run build. A fresh headless browser profile sees synthetic IPC only.
+import { createServer } from 'node:http';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, basename, resolve } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+async function smoke() {
+  const wait = () => new Promise(resolve => setTimeout(resolve, 50));
+  const find = text => Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes(text));
+  async function check(condition, message) {
+    for(let i=0;i<30;i++) {
+      if(condition()) return;
+      await wait();
+    }
+    throw Error(message);
+  }
+  window.__TAURI_INTERNALS__ = {
+    async invoke(command) {
+      if(command==='get_current_user') return {
+        session_id:'test', expires_at:Date.now()/1000+3600, display_name:'Test admin',
+        roles:['ADMIN'], departments:['ICU','ED'], permissions:['management:read','monitoring:read'],
+      };
+      if(command==='management_command') return {
+        version:0,role:'ADMIN',monitorPatients:{},activity:[],checkpoints:[],staff:[],
+        pages:['patients','appointments','queue','encounters','beds','prescriptions','laboratory','inventory','equipment','billing','expenses','reports','staff','history'],
+        rows:[{id:'p',kind:'patient',name:'Demo patient',mrn:'DEMO-1',status:'Active'}],
+      };
+      throw Error('Unexpected IPC '+command);
+    }
+  };
+  await check(()=>find('Open monitoring') && find('Open management'), 'Workspace selector missing');
+  find('Open management').click();
+  await check(()=>find('Active patients'),'Dashboard missing');
+  for(const theme of ['dark','glass','light']) {
+    document.querySelector('[aria-label^="Appearance:"]').click();
+    await check(()=>localStorage.getItem('pms-theme')===theme,'Theme '+theme);
+  }
+  const pages = Array.from(document.querySelectorAll('.management nav button'));
+  if(pages.length!==15) throw Error('Missing destinations');
+  for(const button of pages) {
+    button.click();
+    await check(()=>document.querySelector('main h1')?.textContent===button.textContent,'Navigation '+button.textContent);
+    if(document.documentElement.scrollWidth>innerWidth) throw Error('Overflow '+button.textContent);
+  }
+  find('Switch workspace').click();
+  await check(()=>find('Open monitoring') && find('Open management'),'Switch failed');
+  document.body.dataset.result='passed';
+}
+
+const index=readFileSync('dist/index.html','utf8').replace(/<link[^>]*https:[^>]*>/gs,'')
+  .replace('<div id="root"></div>', '<div id="root"></div><script>('+smoke.toString()+')().catch(e=>document.body.dataset.result=e.message).finally(()=>fetch("/result/"+encodeURIComponent(document.body.dataset.result)))</script>');
+let result;
+const server=createServer((req,res)=>{
+  const path=req.url;
+  if(path.startsWith('/result/')) {result=decodeURIComponent(path.slice(8));return res.end();}
+  if(path==='/') {res.setHeader('content-type','text/html; charset=utf-8');return res.end(index);}
+  if(!/^\/assets\/index-[\w-]+\.(js|css)$/.test(path)) { res.writeHead(404); return res.end(); }
+  res.setHeader('content-type',path.endsWith('.js')?'text/javascript':'text/css');
+  res.end(readFileSync('dist'+path));
+});
+const profile=mkdtempSync(join(tmpdir(),'pms-test-'));
+try {
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const browser=process.env.PMS_BROWSER || (process.platform==='win32' ?
+    join(process.env.ProgramFiles,'Google','Chrome','Application','chrome.exe'):'chromium');
+  const {stderr}=await promisify(execFile)(browser,[
+    '--headless=new','--no-first-run','--disable-background-networking','--user-data-dir='+profile,
+    '--virtual-time-budget=12000','--window-size=1280,800','--dump-dom','http://127.0.0.1:'+server.address().port
+  ],{timeout:45000,windowsHide:true});
+  if(result!=='passed') throw Error(result||'No browser test result: '+stderr.slice(-500));
+  console.log('Selector, 15 destinations, shared theme cycle and workspace return passed.');
+} finally {
+  server.close();
+  if(dirname(resolve(profile))===resolve(tmpdir()) && basename(profile).startsWith('pms-test-'))
+    rmSync(profile,{recursive:true,force:true,maxRetries:5});
+}
