@@ -69,6 +69,7 @@ function Registry(props: PageProps) {
 export function Care(props: PageProps) {
   if (props.page === 'appointments') return <Schedule {...props} />;
   if (props.page === 'queue') return <WaitingRoom {...props} />;
+  if (props.page === 'encounters') return <Encounters {...props} />;
   return <Registry {...props} />;
 }
 
@@ -169,5 +170,43 @@ function WaitingRoom({rows, run, role}: PageProps) {
           <Form title="Priority change" fields={{reason:'text'}} onSave={d => run('queue.priority',{...r,...d})}/>
         </details>}
       </>} />
+  </>;
+}
+
+function Encounters({rows, run}: PageProps) {
+  const patients = patientOptions(rows);
+  const [selected, setSelected] = useState('');
+  const list = rows.filter(r => r.kind === 'encounter').map((r):Row => ({
+    ...r, patient: patients[r.patientId] || 'Archived', started: new Date(r.created).toLocaleString()
+  })).reverse();
+  const visit = list.find(r => r.id === selected);
+  const entries = rows.filter(r => r.encounterId === selected);
+  const active = visit && ['Open', 'Admitted'].includes(visit.status);
+  const send = (action:string, data: Row) => run('encounters.' + action, {...data, encounterId:selected, patientId:visit?.patientId});
+  return <>
+    <Form title="Start consultation" fields={{patientId:patients, reason:'text'}}
+      onSave={d => run('encounters.start',d)} submit="Start visit" />
+    <Table rows={list} columns={['patient','reason','started','actor','status']}
+      actions={r => <button onClick={() => setSelected(r.id)}>Review visit</button>} />
+    {visit && <section key={selected} className="mg-card">
+      <h2>{visit.patient} · {visit.reason}</h2>
+      {visit.summary && <p>Summary · {visit.summary}</p>}
+      <Table rows={entries.filter(r => r.kind === 'note')} columns={['created','category','actor','text','status','amends']}
+        actions={r => r.status === 'Draft' ? <button onClick={() => send('sign',{id:r.id})}>Sign draft</button> :
+          <details><summary>Amend</summary>
+            <Form title="Signed addendum" fields={{text:'textarea'}} submit="Sign amendment"
+              onSave={d => send('amend',{...d,id:r.id})} />
+          </details>} />
+      <div className="mg-grid">
+        {active && <Form title="Clinical note" fields={{category:['Allergy','Diagnosis','Medical history','Surgical history',
+          'Observation','Examination','Investigation','Care team','Handover','Follow-up','Other'],text:'textarea'}}
+          onSave={d => send('note',d)} submit="Save draft" />}
+        <Form title="Document index · metadata only" fields={{category:['Referral','Consent','Report','Other'],name:'text',source:'text'}}
+          onSave={d => send('document',d)} />
+      </div>
+      <Table rows={entries.filter(r => r.kind === 'document')} columns={['created','actor','name','category','source']} />
+      {visit.status === 'Open' && <Form title="Close outpatient visit" fields={{summary:'textarea'}}
+        onSave={d => send('complete',d)} submit="Complete consultation" />}
+    </section>}
   </>;
 }

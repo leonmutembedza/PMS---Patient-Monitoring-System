@@ -84,6 +84,7 @@ pub(super) fn apply(rows: &mut Vec<Value>, ctx: &Context, action: &str, data: &V
         }
         "appointments.book"|"appointments.hours"|"appointments.reschedule" => booking(rows,ctx,action,data),
         _ if action.starts_with("appointments.") || action.starts_with("queue.") => visit(rows,ctx,action,data),
+        _ if action.starts_with("encounters.") => consultation(rows,ctx,action,data),
         _ => Err("Unknown care action".into())
     }
 }
@@ -245,5 +246,107 @@ mod scheduling_tests {
         visit(&mut rows,&c,"queue.return",&data).unwrap();
         visit(&mut rows,&c,"queue.unavailable",&data).unwrap();
         assert_eq!(rows[3]["status"],"No show");
+    }
+}
+
+fn consultation(rows:&mut Vec<Value>,ctx:&Context,action:&str,data:&Value)->Result<(),String> {
+    let patient = active_patient(rows,data)?;
+    if action=="encounters.start" {
+        if rows.iter().any(|r| r["patientId"]==patient && r["kind"]=="encounter" && matches!(status(r),"Open"|"Admitted")) {
+            return Err("Patient has an active encounter".into())
+        }
+        let reason=required(data,"reason")?;
+        let mut queue=json!(null);
+        if let Some(q)=rows.iter_mut().find(|r|r["patientId"]==patient && r["kind"]=="queue" && matches!(status(r),"Waiting"|"Called")) {
+            q["status"]=json!("Consultation");
+            queue=q["id"].clone();
+        }
+        rows.push(json!({"kind":"encounter","id":ctx.id,"patientId":patient,"created":ctx.now,
+            "reason":reason,"status":"Open","actor":ctx.actor,"queueId":queue}));
+        return Ok(())
+    }
+    let id=required(data,"encounterId")?;
+    let encounter=find_mut(rows,"encounter",&id)?;
+    if encounter["patientId"]!=patient { return Err("Encounter does not match patient".into()) }
+    let active=matches!(status(encounter),"Open"|"Admitted");
+    match action {
+        "encounters.note" if active => {
+            let category=required(data,"category")?;
+            let text=required(data,"text")?;
+            rows.push(json!({"kind":"note","id":ctx.id,"patientId":patient,"encounterId":id,"created":ctx.now,
+                "category":category,"actor":ctx.actor,"text":text,"status":"Draft"}));
+        }
+        "encounters.sign" | "encounters.amend" => {
+            let previous=required(data,"id")?;
+            let note=find_mut(rows,"note",&previous)?;
+            if note["encounterId"]!=id {return Err("Note does not match encounter".into())}
+            if action=="encounters.sign" && status(note)=="Draft" && note["actor"]==ctx.actor {
+                note["status"]=json!("Signed");
+                note["signed"]=json!(ctx.now);
+            } else if action=="encounters.amend" && status(note)=="Signed" {
+                let text=required(data,"text")?;
+                let amended=json!({"kind":"note","id":ctx.id,"patientId":patient,"encounterId":id,
+                    "category":note["category"],"created":ctx.now,"actor":ctx.actor,"text":text,"status":"Signed",
+                    "signed":ctx.now,"amends":previous});
+                rows.push(amended);
+            } else { return Err("Only authors can sign their drafts. Only signed notes accept amendments.".into()) }
+        }
+        "encounters.document" => {
+            let name=required(data,"name")?;
+            let source=required(data,"source")?;
+            let category=required(data,"category")?;
+            rows.push(json!({"kind":"document","id":ctx.id,"patientId":patient,"encounterId":id,
+                "category":category,"name":name,"source":source,"created":ctx.now,"actor":ctx.actor,"status":"Indexed"}));
+        }
+        "encounters.complete" if status(encounter)=="Open" => finish(rows,ctx,&id,"Completed",required(data,"summary")?)?,
+        _=>return Err("This encounter action is unavailable".into())
+    }
+    Ok(())
+}
+
+fn finish(rows:&mut [Value],ctx:&Context,id:&str,state:&str,summary:String)->Result<(),String> {
+    if rows.iter().any(|r| r["encounterId"]==id && r["kind"]=="note" && status(r)=="Draft") {
+        return Err("Sign outstanding drafts before closing the encounter".into())
+    }
+    let encounter=find_mut(rows,"encounter",id)?;
+    encounter["status"]=json!(state);
+    encounter["summary"]=json!(summary);
+    encounter["closed"]=json!(ctx.now);
+    encounter["closedBy"]=json!(ctx.actor);
+    if let Some(queue)=encounter["queueId"].as_str().map(String::from) {
+        let q=find_mut(rows,"queue",&queue)?;
+        q["status"]=json!("Completed");
+        let appt=q["appointmentId"].as_str().unwrap_or("").to_string();
+        if !appt.is_empty() {find_mut(rows,"appointment",&appt)?["status"]=json!("Completed")}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod visit_tests {
+    use super::*;
+    #[test]
+    fn signs_drafts_before_closure_and_retains_amended_content() {
+        let mut rows=vec![json!({"kind":"patient","id":"p"}),json!({"kind":"queue","id":"q","patientId":"p","status":"Called"})];
+        let mut c=Context::default();
+        c.id="visit".into();
+        let data=json!({"patientId":"p","reason":"Review","encounterId":"visit","id":"draft","text":"Original","category":"History","summary":"Summary"});
+        apply(&mut rows,&c,"encounters.start",&data).unwrap();
+        assert_eq!(rows[1]["status"],"Consultation");
+        assert!(apply(&mut rows,&c,"encounters.start",&data).is_err());
+        c.id="draft".into();
+        apply(&mut rows,&c,"encounters.note",&data).unwrap();
+        assert!(apply(&mut rows,&c,"encounters.complete",&data).is_err());
+        apply(&mut rows,&c,"encounters.sign",&data).unwrap();
+        assert!(apply(&mut rows,&c,"encounters.sign",&data).is_err());
+        apply(&mut rows,&c,"encounters.complete",&data).unwrap();
+        assert_eq!(rows[1]["status"],"Completed");
+        let original=rows[3].clone();
+        let mut amendment=data;
+        amendment["text"]=json!("Correction");
+        c.id="amend".into();
+        apply(&mut rows,&c,"encounters.amend",&amendment).unwrap();
+        assert_eq!(rows[3],original);
+        assert_eq!(rows[4]["amends"],"draft");
     }
 }
