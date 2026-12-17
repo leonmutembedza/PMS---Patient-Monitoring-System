@@ -36,6 +36,8 @@ const menu: Record<string,[string,LucideIcon,string]> = {
   history: ['Activity',History,'Administration'],
 };
 interface Snapshot {
+  activity: Row[];
+  checkpoints: Row[];
   staff: Row[];
   rows: Row[];
   version: number;
@@ -184,7 +186,18 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       {(error || !dept) && <div role="alert">{error || 'No department assigned. Contact your administrator.'}</div>}
       {snapshot && props && links.includes(page) && <div key={dept+page+patientId}>
         {page==='dashboard' ? <Dashboard {...snapshot} go={go}/> :
-          page==='staff' ? <Staff {...props} staff={snapshot.staff}/> :
+          page==='history' ? <>
+            <h2>Department recovery</h2>
+            <p>The last five checkpoints are stored on this device. Restoring also saves the current version. Activity history stays intact.</p>
+            <button disabled={busy} onClick={()=>run('history.checkpoint',{})}>Save checkpoint</button>
+            <Table rows={snapshot.checkpoints} columns={['version','time']} actions={r=>
+              <button disabled={busy} onClick={()=>{
+                if(window.confirm('Replace all '+dept+' demo records with version '+r.version+'?')) void run('history.restore',{version:r.version});
+              }}>Restore</button>}/>
+            <h2>Recent activity</h2>
+            <Table rows={snapshot.activity.map(a=>({...a,actor:snapshot.staff.find(u=>u.user_id===a.actor)?.username??a.actor}))}
+              columns={['time','actor','action','version']}/>
+          </> : page==='staff' ? <Staff {...props} staff={snapshot.staff}/> :
           ['patients','appointments','queue','encounters','beds'].includes(page) ? <Care {...props}/> :
           <Operations {...props}/>}
       </div>}

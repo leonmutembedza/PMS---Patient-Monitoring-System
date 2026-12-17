@@ -120,8 +120,6 @@ fn demo(department: &str) -> Vec<Value> {
     ]).collect()
 }
 
-// ponytail: one versioned snapshot per department keeps demo edits atomic.
-// Replace with indexed repositories before sharing a large census between workstations.
 fn shift(
     rows: &mut Vec<Value>,
     ctx: &Context,
@@ -180,6 +178,8 @@ fn shift(
     Ok(())
 }
 
+// ponytail: one versioned snapshot per department keeps demo edits atomic.
+// Replace with indexed repositories before sharing a large census between workstations.
 fn execute(
     db: &mut Connection,
     ctx: &mut Context,
@@ -196,7 +196,10 @@ fn execute(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS census(dept TEXT PRIMARY KEY, version INTEGER NOT NULL, records TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS activity(dept TEXT, actor TEXT, action TEXT, occurred TEXT, version INTEGER);").map_err(storage)?;
+        CREATE TABLE IF NOT EXISTS activity(dept TEXT, actor TEXT, action TEXT, occurred TEXT, version INTEGER);
+        CREATE INDEX IF NOT EXISTS activity_dept ON activity(dept);
+        CREATE TABLE IF NOT EXISTS checkpoints(dept TEXT, version INTEGER, occurred TEXT, records TEXT,
+            PRIMARY KEY(dept,version));").map_err(storage)?;
     let dept = &ctx.department;
     ctx.now = tx
         .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| {
@@ -225,6 +228,31 @@ fn execute(
             return Err("Invalid record or record too large".into());
         }
         match page {
+            "history" if action == "history.checkpoint" || action == "history.restore" => {
+                if action == "history.restore" {
+                    let target = data["version"].as_i64().ok_or("Select a checkpoint")?;
+                    let snapshot: String = tx
+                        .query_row(
+                            "SELECT records FROM checkpoints WHERE dept=?1 AND version=?2",
+                            params![dept, target],
+                            |r| r.get(0),
+                        )
+                        .map_err(storage)?;
+                    rows = serde_json::from_str(&snapshot).map_err(|_| "Invalid checkpoint")?;
+                }
+                // Before a restore, preserve the current version for undo.
+                tx.execute(
+                    "INSERT INTO checkpoints VALUES(?1,?2,?3,?4)",
+                    params![dept, current, ctx.now, raw],
+                )
+                .map_err(storage)?;
+                tx.execute(
+                    "DELETE FROM checkpoints WHERE dept=?1 AND version NOT IN
+                    (SELECT version FROM checkpoints WHERE dept=?1 ORDER BY version DESC LIMIT 5)",
+                    [dept],
+                )
+                .map_err(storage)?;
+            }
             "staff" => shift(&mut rows, ctx, action, data, &tx)?,
             "patients" | "appointments" | "queue" | "encounters" | "beds" => {
                 care::apply(&mut rows, ctx, action, data)?
@@ -245,8 +273,36 @@ fn execute(
         params![dept, ctx.actor, action, ctx.now, current],
     )
     .map_err(storage)?;
+    let mut activity = vec![];
+    let mut checkpoints = vec![];
+    if allowed.contains(&"history") {
+        let mut stmt=tx.prepare("SELECT actor,action,occurred,version FROM activity WHERE dept=?1 ORDER BY rowid DESC LIMIT 100").map_err(storage)?;
+        activity = stmt
+            .query_map([dept], |r| {
+                Ok(
+                    json!({"actor":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,
+            "time":r.get::<_,String>(2)?,"version":r.get::<_,i64>(3)?}),
+                )
+            })
+            .map_err(storage)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage)?;
+        let mut saved = tx
+            .prepare("SELECT version,occurred FROM checkpoints WHERE dept=?1 ORDER BY version DESC")
+            .map_err(storage)?;
+        checkpoints = saved
+            .query_map([dept], |r| {
+                Ok(json!({"version":r.get::<_,i64>(0)?,"time":r.get::<_,String>(1)?}))
+            })
+            .map_err(storage)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage)?;
+    }
     tx.commit().map_err(storage)?;
-    Ok(json!({"rows":visible(rows,&ctx.role),"pages":allowed,"version":current,"role":ctx.role}))
+    Ok(
+        json!({"rows":visible(rows,&ctx.role),"pages":allowed,"version":current,"role":ctx.role,
+        "activity":activity,"checkpoints":checkpoints}),
+    )
 }
 
 #[tauri::command]
@@ -310,6 +366,54 @@ pub fn management_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_preserves_history_and_an_undo_point() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let mut ctx = Context {
+            department: "ED".into(),
+            role: "ADMIN".into(),
+            id: "p".into(),
+            ..Default::default()
+        };
+        let empty = json!({});
+        let before = execute(&mut db, &mut ctx, "history.checkpoint", &empty, 0).unwrap();
+        let add = json!({"name":"Synthetic","dob":"2001-01-01"});
+        let changed = execute(&mut db, &mut ctx, "patients.register", &add, 1).unwrap();
+        let restored = execute(
+            &mut db,
+            &mut ctx,
+            "history.restore",
+            &json!({"version":0}),
+            2,
+        )
+        .unwrap();
+        assert_eq!(before["rows"], restored["rows"]);
+        assert_eq!(restored["activity"][1]["action"], "patients.register");
+        let undone = execute(
+            &mut db,
+            &mut ctx,
+            "history.restore",
+            &json!({"version":2}),
+            3,
+        )
+        .unwrap();
+        assert_eq!(changed["rows"], undone["rows"]);
+        ctx.role = "DOCTOR".into();
+        assert!(
+            execute(
+                &mut db,
+                &mut ctx,
+                "history.restore",
+                &json!({"version":0}),
+                4
+            )
+            .is_err()
+        );
+        assert_eq!(
+            execute(&mut db, &mut ctx, "load", &empty, 0).unwrap()["activity"],
+            json!([])
+        );
+    }
     #[test]
     fn shifts_require_active_staff_and_ordered_attendance() {
         let db = Connection::open_in_memory().unwrap();
