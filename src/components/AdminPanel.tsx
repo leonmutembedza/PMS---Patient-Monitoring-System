@@ -61,6 +61,17 @@ export function AdminPanel({ currentUserId, onClose, appearance }: AdminPanelPro
     } catch (reason) { setError(String(reason)); }
   };
 
+  const toggleAccess = async (user: UserSummary) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke('set_user_active', { userId: user.user_id, active: user.status !== 'ACTIVE' });
+      await refresh();
+      if (showAudit) await refreshAudit();
+    } catch (reason) { setError(String(reason)); }
+    finally { setBusy(false); }
+  };
+
   const openDepartments = (user: UserSummary) => {
     setDepartmentUser(user);
     setDepartmentDraft(user.departments);
@@ -120,7 +131,15 @@ export function AdminPanel({ currentUserId, onClose, appearance }: AdminPanelPro
               <td className="px-4 py-5"><p className="font-medium">{user.display_name}</p><p className="mt-1 text-xs text-muted-foreground">{user.username}</p></td>
               <td className="px-4"><select aria-label={`Change ${user.username} staff role`} disabled={user.user_id === currentUserId} value={user.roles[0]} onChange={event => void changeRole(user.user_id, event.target.value)} className="rounded-md border border-input bg-card px-2 py-1.5 text-sm">{roleOptions}</select></td>
               <td className="px-4"><div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">{user.roles.includes('ADMIN') ? 'All departments' : `${user.departments.length} selected`}</span><button type="button" disabled={user.roles.includes('ADMIN')} onClick={() => openDepartments(user)} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">Edit</button></div></td>
-              <td className="px-4"><span className={user.status === 'ACTIVE' ? 'text-success' : 'text-warning'}>{user.status === 'ACTIVE' ? 'Active' : user.status}</span></td>
+              <td className="whitespace-nowrap px-4">
+                <span className={user.status === 'ACTIVE' ? 'text-success' : 'text-warning'}>{user.status === 'ACTIVE' ? 'Active' : 'Suspended'}</span>
+                {user.user_id === currentUserId ? <span className="ml-2 text-xs text-muted-foreground">Current session</span> :
+                  <button type="button" disabled={busy} onClick={() => void toggleAccess(user)}
+                    aria-label={`${user.status === 'ACTIVE' ? 'Suspend' : 'Reactivate'} ${user.username}`}
+                    className="ml-2 rounded-md border border-border px-2 py-1 text-xs hover:bg-accent disabled:opacity-50">
+                    {user.status === 'ACTIVE' ? 'Suspend' : 'Reactivate'}
+                  </button>}
+              </td>
               <td className="px-4"><button type="button" disabled={user.user_id === currentUserId} title={user.user_id === currentUserId ? 'You cannot delete your own account' : 'Delete staff account'} aria-label={`Delete ${user.username}`} onClick={() => setAccountToDelete(user)} className="rounded-md p-2 text-muted-foreground hover:bg-critical-soft hover:text-critical disabled:cursor-not-allowed disabled:opacity-30"><Trash2 className="h-4 w-4"/></button></td>
             </tr>;
           })}</tbody>

@@ -386,6 +386,11 @@ impl AuthStore {
             .as_ref()
             .filter(|session| !session_is_expired(session))
             .cloned()?;
+        self.connection.query_row(
+            "SELECT 1 FROM users WHERE id = ?1 AND status = 'ACTIVE'",
+            [&session.user_id],
+            |_| Ok(()),
+        ).ok()?;
         session.roles = self.user_roles(&session.user_id).ok()?;
         session.permissions = self.user_permissions(&session.user_id).ok()?;
         session.departments = self.effective_departments(&session.user_id, &session.roles).ok()?;
@@ -546,6 +551,29 @@ impl AuthStore {
             Some("users"),
             Some(user_id),
         )?;
+        Ok(())
+    }
+
+    pub fn set_user_active(&mut self, user_id: &str, active: bool) -> Result<(), AuthError> {
+        let actor = self.current_session().ok_or(AuthError::InvalidCredentials)?;
+        if actor.user_id == user_id {
+            return Err(AuthError::CannotChangeOwnAccess);
+        }
+        let transaction = self.connection.transaction()?;
+        let status = if active { "ACTIVE" } else { "DISABLED" };
+        if transaction.execute(
+            "UPDATE users SET status = ?1 WHERE id = ?2",
+            params![status, user_id],
+        )? != 1 {
+            return Err(AuthError::InvalidCredentials);
+        }
+        let action = if active { "REACTIVATE_USER" } else { "SUSPEND_USER" };
+        transaction.execute(
+            "INSERT INTO audit_events(id, actor_user_id, action, resource_type, resource_id, created_at)
+             VALUES (?1, ?2, ?3, 'users', ?4, CURRENT_TIMESTAMP)",
+            params![Uuid::new_v4().to_string(), actor.user_id, action, user_id],
+        )?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -909,6 +937,24 @@ mod tests {
             .execute("UPDATE users SET status='DISABLED'", [])
             .unwrap();
         assert!(store.google_login("subject", None).is_err());
+        assert!(store.current_session().is_none());
+    }
+
+    #[test]
+    fn suspension_preserves_staff_assignments_and_blocks_session_access() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store.bootstrap_admin("admin", "correct horse battery", "Admin").unwrap();
+        let admin = store.login("admin", "correct horse battery").unwrap();
+        let staff = store.create_user("staff", "another secure password", "NURSE", &["ED".into()]).unwrap();
+        assert!(store.set_user_active(&admin.user_id, false).is_err());
+        assert!(store.set_user_active("missing", false).is_err());
+        store.set_user_active(&staff.user_id, false).unwrap();
+        assert!(matches!(store.login("staff", "another secure password"), Err(AuthError::UserDisabled)));
+        assert!(store.list_audit_events(10).unwrap().iter().any(|e| e.action == "SUSPEND_USER"));
+        store.set_user_active(&staff.user_id, true).unwrap();
+        let session = store.login("staff", "another secure password").unwrap();
+        assert_eq!(session.departments, vec!["ED"]);
+        store.connection.execute("UPDATE users SET status='DISABLED' WHERE id=?1", [staff.user_id]).unwrap();
         assert!(store.current_session().is_none());
     }
 

@@ -244,6 +244,20 @@ fn set_user_departments(
 }
 
 #[tauri::command]
+fn set_user_active(
+    user_id: String,
+    active: bool,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+) -> Result<(), String> {
+    let mut store = auth.lock().map_err(|_| "authentication state is unavailable".to_string())?;
+    if !store.has_permission("administration", "manage") {
+        let _ = store.record_security_event("AUTHORIZATION_DENIED", "administration", "manage");
+        return Err("permission denied: administration:manage".into());
+    }
+    store.set_user_active(&user_id, active).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn delete_user(user_id: String, auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<(), String> {
     require_permission(&auth, "administration", "manage")?;
     auth.lock()
@@ -407,6 +421,7 @@ pub fn run() {
             create_user,
             set_user_role,
             set_user_departments,
+            set_user_active,
             delete_user,
             list_audit_events,
             generate_patient_insight,
