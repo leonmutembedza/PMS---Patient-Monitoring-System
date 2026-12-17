@@ -621,6 +621,24 @@ impl AuthStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(AuthError::from)
     }
 
+    pub fn authorize_alert(
+        &self,
+        department: &str,
+        alert_id: &str,
+        action: &str,
+    ) -> Result<Vec<String>, String> {
+        let session = self.current_session().ok_or("authentication required")?;
+        if !session.can_monitor()
+            || !session.permissions.iter().any(|grant| grant == "alerts:acknowledge")
+            || !session.departments.iter().any(|d| d == department)
+        {
+            let _ = self.record_security_event("AUTHORIZATION_DENIED", "alerts", action);
+            return Err("Alert access denied".into());
+        }
+        self.record_security_event(action, "alerts", alert_id).map_err(|e| e.to_string())?;
+        Ok(session.departments)
+    }
+
     pub fn record_security_event(
         &self,
         action: &str,
@@ -957,6 +975,20 @@ mod tests {
         assert_eq!(session.departments, vec!["ED"]);
         store.connection.execute("UPDATE users SET status='DISABLED' WHERE id=?1", [staff.user_id]).unwrap();
         assert!(store.current_session().is_none());
+    }
+
+    #[test]
+    fn alert_authorization_requires_department_access_and_logs_requests() {
+        let mut store = AuthStore::in_memory().unwrap();
+        assert!(store.authorize_alert("ED", "demo", "SNOOZE_REQUESTED").is_err());
+        store.create_user("nurse", "another secure password", "NURSE", &["ED".into()]).unwrap();
+        let user = store.login("nurse", "another secure password").unwrap();
+        assert!(store.authorize_alert("ICU", "demo", "SNOOZE_REQUESTED").is_err());
+        assert_eq!(store.authorize_alert("ED", "demo", "ACKNOWLEDGEMENT_REQUESTED").unwrap(), vec!["ED"]);
+        let events = store.list_audit_events(2).unwrap();
+        assert_eq!(events[0].action, "ACKNOWLEDGEMENT_REQUESTED");
+        assert_eq!(events[0].actor_user_id.as_deref(), Some(user.user_id.as_str()));
+        assert_eq!(events[1].action, "AUTHORIZATION_DENIED");
     }
 
     #[test]

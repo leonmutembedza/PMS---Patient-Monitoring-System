@@ -85,16 +85,22 @@ fn require_department_access(
 
 fn require_alert_access(
     alert_id: &str,
+    action: &str,
     sim: &State<'_, Arc<SimulationManager>>,
     auth: &State<'_, Arc<Mutex<AuthStore>>>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
+    let store = auth.lock().map_err(|_| "authentication state is unavailable".to_string())?;
+    if !store.has_permission("alerts", "acknowledge") {
+        let _ = store.record_security_event("AUTHORIZATION_DENIED", "alerts", action);
+        return Err("Alert access denied".into());
+    }
     let state = sim.get_ward_state();
     let patient = state
         .patients
         .iter()
         .find(|patient| patient.active_alerts.iter().any(|alert| alert.id == alert_id))
         .ok_or_else(|| "alert is no longer active".to_string())?;
-    require_department_access(auth, &patient.department)
+    store.authorize_alert(&patient.department, alert_id, action)
 }
 
 #[tauri::command]
@@ -340,9 +346,7 @@ fn acknowledge_alert(
     sim: State<'_, Arc<SimulationManager>>,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
-    require_permission(&auth, "alerts", "acknowledge")?;
-    require_alert_access(&alert_id, &sim, &auth)?;
-    let departments = current_departments(&auth)?;
+    let departments = require_alert_access(&alert_id, "ACKNOWLEDGEMENT_REQUESTED", &sim, &auth)?;
     Ok(filter_ward_state(sim.acknowledge_alert(&alert_id), &departments))
 }
 
@@ -353,9 +357,7 @@ fn snooze_alert(
     sim: State<'_, Arc<SimulationManager>>,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
-    require_permission(&auth, "alerts", "acknowledge")?;
-    require_alert_access(&alert_id, &sim, &auth)?;
-    let departments = current_departments(&auth)?;
+    let departments = require_alert_access(&alert_id, "SNOOZE_REQUESTED", &sim, &auth)?;
     Ok(filter_ward_state(sim.snooze_alert(&alert_id, minutes), &departments))
 }
 
