@@ -45,7 +45,7 @@ function Profile({rows, run, openMonitor, patient}: PageProps & {patient: Row}) 
 function Registry(props: PageProps) {
   const { rows, run } = props;
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState(props.patientId || '');
   const patients = rows.filter(r => r.kind === 'patient');
   const patient = patients.find(r => r.id === selected);
   const matches = patients.filter(r => [r.name, r.mrn, r.phone, r.email].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
@@ -70,6 +70,7 @@ export function Care(props: PageProps) {
   if (props.page === 'appointments') return <Schedule {...props} />;
   if (props.page === 'queue') return <WaitingRoom {...props} />;
   if (props.page === 'encounters') return <Encounters {...props} />;
+  if (props.page === 'beds') return <Beds {...props} />;
   return <Registry {...props} />;
 }
 
@@ -208,5 +209,56 @@ function Encounters({rows, run}: PageProps) {
       {visit.status === 'Open' && <Form title="Close outpatient visit" fields={{summary:'textarea'}}
         onSave={d => send('complete',d)} submit="Complete consultation" />}
     </section>}
+  </>;
+}
+
+function Beds({rows, run, role, monitorPatients, openMonitor}: PageProps) {
+  const patients = patientOptions(rows);
+  const beds = rows.filter(r => r.kind === 'bed');
+  const available = Object.fromEntries(beds.filter(r => r.status === 'Available').map(b => [b.id, b.ward + ' · ' + b.name]));
+  const visits = rows.filter(r => r.kind === 'encounter' && ['Open', 'Admitted'].includes(r.status));
+  return <>
+    <details className="mg-card">
+      <summary>Add a bed</summary>
+      <Form title="New bed" fields={{ward:'text',name:'text'}} onSave={d => run('beds.add',d)} />
+    </details>
+    <div className="mg-grid">
+      {beds.map(b => <section key={b.id} className="mg-card">
+        <h3>{b.ward} · {b.name}</h3>
+        <p>{b.status} {patients[b.patientId]}</p>
+        {b.status !== 'Occupied' && <details>
+          <summary>Change status</summary>
+          <Form title="Bed availability" fields={{status:['Available','Reserved','Cleaning','Out of service']}}
+            onSave={d => run('beds.state',{...d,bedId:b.id})} />
+        </details>}
+      </section>)}
+    </div>
+    {clinical(role) && <>
+      <h2>Admissions and transfers</h2>
+      {!visits.length && <p>Start a consultation in Encounters to admit a patient.</p>}
+      {visits.map(v => {
+        const monitor = rows.find(r => r.kind === 'patient' && r.id === v.patientId)?.monitorId;
+        const admitted = v.status === 'Admitted';
+        const send = (action: string, data: Row) => run('beds.' + action, {...data,encounterId:v.id});
+        return <section className="mg-card" key={v.id}>
+          <h3>{patients[v.patientId]} · {admitted ? beds.find(b => b.id === v.bedId)?.name : v.reason}</h3>
+          <div className="mg-grid">
+            {Object.keys(available).length ? <Form title="Available beds" fields={{bedId:available}} submit={admitted ? 'Transfer' : 'Admit'}
+              onSave={d => send(admitted ? 'transfer' : 'admit',d)} /> : <p>No available beds.</p>}
+            {admitted && <>
+              <Form title="Discharge summary" fields={{summary:'textarea'}} onSave={d => send('discharge',d)} submit="Discharge" />
+              {monitor && openMonitor && monitorPatients[monitor] ? <div className="mg-actions">
+                <button onClick={() => openMonitor(monitor)}>Open monitoring · {monitorPatients[monitor]}</button>
+                <button onClick={() => send('unlink',{})}>Unlink</button>
+              </div> : <div>
+                <p>No monitoring data available.</p>
+                {Object.keys(monitorPatients).length > 0 && <Form title="Link synthetic monitoring" fields={{monitorId:monitorPatients}}
+                  onSave={d => send('link',d)} submit="Link simulation" />}
+              </div>}
+            </>}
+          </div>
+        </section>;
+      })}
+    </>}
   </>;
 }
