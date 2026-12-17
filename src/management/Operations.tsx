@@ -79,6 +79,32 @@ export function Operations(props:PageProps) {
       <Table rows={records('assetreturn')} columns={['serial','condition','status','at','actor']}/>
     </>;
   }
+  if (page==='billing') {
+    const services=records('service');
+    const invoices=records('invoice');
+    const invoiceId=options(invoices,i=>[i.id.slice(0,8),i.patient,i.service,usd(i.total-i.paid)+' due'].join(' · '));
+    return <>
+      <div className="mg-grid">
+        <Form title="Add service" fields={{name:'text',priceUsd:'text'}} onSave={d=>run('billing.service',d)}/>
+        {services.length>0 && <Form title="Issue invoice" fields={{patientId:patients,serviceId:options(services,s=>s.name+' · '+usd(s.price)),quantity:'number'}} onSave={d=>run('billing.invoice',d)}/>}
+        {invoices.length>0 && <>
+          <Form title="Record transaction" fields={{invoiceId,event:['Payment','Refund','Credit','Charge'],amountUsd:'text',reference:'text',reason:'text'}} onSave={d=>run('billing.payment',d)}/>
+          <Form title="Track insurance claim" fields={{invoiceId,policy:'text',status:['Submitted','Approved','Denied']}} onSave={d=>run('billing.claim',d)}/>
+        </>}
+      </div>
+      <h3>Service catalogue</h3>
+      <Table rows={services.map(s=>({...s,price:usd(s.price)}))} columns={['name','price']}/>
+      <h3>Invoices</h3>
+      <Table rows={invoices.map(i=>({...i,invoice:i.id.slice(0,8),price:usd(i.price),total:usd(i.total),paid:usd(i.paid),due:usd(i.total-i.paid)}))}
+        columns={['invoice','at','patient','service','price','quantity','total','paid','due','claim']}/>
+      <h3>Ledger and receipts</h3>
+      <Table rows={records('payment').map(p=>({...p,invoice:p.invoiceId.slice(0,8),amount:usd(p.amount),adjustment:usd(p.adjustment),balance:usd(p.balance)}))}
+        columns={['at','invoice','patient','event','amount','adjustment','balance','reference','reason','actor']}
+        actions={p=><button type="button" onClick={async()=>{if(await run('billing.receipt',{id:p.id}))download('receipt', {department:props.department,invoice:p.invoiceId,reference:p.reference,event:p.event,amount:p.amount,adjustment:p.adjustment,balance:p.balance,at:p.at});}}>Receipt</button>}/>
+      <h3>Claim history</h3>
+      <Table rows={records('claim').map(c=>({...c,invoice:c.invoiceId.slice(0,8)}))} columns={['at','invoice','patient','policy','status','actor']}/>
+    </>;
+  }
   return null;
 }
 
@@ -102,4 +128,16 @@ function verifyResult({rows,run}:PageProps,lab:Row) {
 
 function device(asset:Row) {
   return asset.name+' · '+asset.serial;
+}
+
+function usd(cents:number) {
+  return (cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
+}
+
+function download(name:string,data:Row) {
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob([JSON.stringify({demo:true,...data},null,2)],{type:'application/json'}));
+  link.download='pms-'+name+'.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }

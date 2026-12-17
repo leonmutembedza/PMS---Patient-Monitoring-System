@@ -165,6 +165,66 @@ pub(super) fn apply(rows: &mut Vec<Value>, ctx: &Context, action: &str, data: &V
             asset["condition"]=json!(condition);
             json!({"kind":"assetreturn","serial":asset["serial"],"condition":condition,"status":"Serviced"})
         }
+        "billing.service" => {
+            let name=required(data,"name")?;
+            if rows.iter().any(|r| r["kind"]=="service" && r["name"]==name) {return Err("Service exists".into());}
+            json!({"kind":"service","name":name,"price":cents(data,"priceUsd")?,"currency":"USD"})
+        }
+        "billing.invoice" => {
+            let patient=required(data,"patientId")?;
+            find_mut(rows,"patient",&patient)?;
+            let units=count(data,"quantity")?;
+            let service=find_mut(rows,"service",&required(data,"serviceId")?)?;
+            let total=service["price"].as_i64().and_then(|price|price.checked_mul(units))
+                .filter(|n| (1..=100_000_000_000).contains(n)).ok_or("Invoice outside demo limit")?;
+            json!({"kind":"invoice","patientId":patient,"service":service["name"],"price":service["price"],"quantity":units,
+                "total":total,"paid":0,"currency":"USD","claim":"None"})
+        }
+        "billing.payment" => {
+            let reference=required(data,"reference")?;
+            if rows.iter().any(|r| r["kind"]=="payment" && r["reference"]==reference) {
+                return Err("Payment reference already used".into());
+            }
+            let amount=cents(data,"amountUsd")?;
+            let event=required(data,"event")?;
+            let reason=required(data,"reason")?;
+            let invoice=find_mut(rows,"invoice",&required(data,"invoiceId")?)?;
+            let total=invoice["total"].as_i64().ok_or("Missing invoice total")?;
+            let paid=invoice["paid"].as_i64().ok_or("Missing invoice amount paid")?;
+            let (cash,adjustment)=match event.as_str() {
+                "Payment" => (amount,0),
+                "Refund" => (-amount,0),
+                "Credit" => (0,-amount),
+                "Charge" => (0,amount),
+                _ => return Err("Unknown transaction".into()),
+            };
+            let new_paid=paid.checked_add(cash).ok_or("Payment limit exceeded")?;
+            let new_total=total.checked_add(adjustment).ok_or("Invoice limit exceeded")?;
+            if new_paid<0 || new_paid>new_total || new_total>100_000_000_000 {
+                return Err("Transaction exceeds available balance or demo limit".into());
+            }
+            invoice["total"]=json!(new_total);
+            invoice["paid"]=json!(new_paid);
+            json!({"kind":"payment","event":event,"reference":reference,"reason":reason,
+                "invoiceId":invoice["id"],"patientId":invoice["patientId"],"service":invoice["service"],
+                "amount":cash,"adjustment":adjustment,"balance":new_total-new_paid,"currency":"USD"})
+        }
+        "billing.claim" => {
+            let status=required(data,"status")?;
+            let policy=required(data,"policy")?;
+            let invoice=find_mut(rows,"invoice",&required(data,"invoiceId")?)?;
+            match (invoice["claim"].as_str(),status.as_str()) {
+                (Some("None"|"Denied"),"Submitted")|(Some("Submitted"),"Approved"|"Denied")=>(),
+                _=>return Err("Submit the claim before recording a decision".into()),
+            }
+            invoice["claim"]=json!(status);
+            json!({"kind":"claim","policy":policy,"invoiceId":invoice["id"],"patientId":invoice["patientId"],"status":status})
+        }
+        "billing.receipt" => {
+            authorize(ctx,&["ACCOUNTANT"])?;
+            let payment=find_mut(rows,"payment",&required(data,"id")?)?;
+            json!({"kind":"export","report":"receipt","paymentId":payment["id"]})
+        }
         _ => return Err("Unsupported operation".into()),
     };
     entry["id"] = json!(ctx.id);
@@ -266,4 +326,44 @@ fn loan_cannot_overlap_or_cross_maintenance() {
     apply(&mut rows,&demo(),"equipment.return",&ret).unwrap();
     assert!(apply(&mut rows,&demo(),"equipment.return",&ret).is_err());
     assert_eq!(rows[0]["status"],"Maintenance");
+}
+
+fn cents(data:&Value,key:&str)->Result<i64,String> {
+    let money=required(data,key)?;
+    let (whole,frac)=money.split_once('.').unwrap_or((&money,"00"));
+    if whole.is_empty() || !(1..=2).contains(&frac.len()) || !whole.bytes().chain(frac.bytes()).all(|b|b.is_ascii_digit()) {
+        return Err("Use a positive USD amount with up to two decimals".into());
+    }
+    format!("{whole}{frac:0<2}").parse::<i64>().ok().filter(|n| (1..=100_000_000_000).contains(n))
+        .ok_or("Amount outside demo range".into())
+}
+
+#[test]
+fn payment_retries_refunds_and_adjustments_reconcile() {
+    let mut rows=vec![json!({"kind":"invoice","id":"i","total":1050,"paid":0,"claim":"None"})];
+    for amount in ["0","-1","1.555","1e5","1.","1.2.3","99"] {
+        let p=json!({"invoiceId":"i","amountUsd":amount,"reference":"r","event":"Payment","reason":"test"});
+        assert!(apply(&mut rows,&demo(),"billing.payment",&p).is_err());
+    }
+    let mut p=json!({"invoiceId":"i","amountUsd":"5.1","reference":"r","event":"Payment","reason":"demo"});
+    apply(&mut rows,&demo(),"billing.payment",&p).unwrap();
+    assert!(apply(&mut rows,&demo(),"billing.payment",&p).is_err());
+    assert_eq!(rows[0]["paid"],510);
+    p["event"]=json!("Refund");
+    p["reference"]=json!("refund");
+    p["amountUsd"]=json!("5.11");
+    assert!(apply(&mut rows,&demo(),"billing.payment",&p).is_err());
+    p["amountUsd"]=json!("0.01");
+    apply(&mut rows,&demo(),"billing.payment",&p).unwrap();
+    p["event"]=json!("Credit");
+    p["reference"]=json!("credit");
+    apply(&mut rows,&demo(),"billing.payment",&p).unwrap();
+    assert_eq!(rows[0]["paid"],509);
+    assert_eq!(rows[0]["total"],1049);
+    assert_eq!(rows[3]["balance"],540);
+    let mut claim=json!({"invoiceId":"i","status":"Approved","policy":"demo"});
+    assert!(apply(&mut rows,&demo(),"billing.claim",&claim).is_err());
+    claim["status"]=json!("Submitted");
+    apply(&mut rows,&demo(),"billing.claim",&claim).unwrap();
+    assert_eq!(rows[0]["claim"],"Submitted");
 }
