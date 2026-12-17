@@ -459,11 +459,11 @@ fn consultation(
             }
         }
         "encounters.document" => {
-            let name = required(data, "name")?;
+            let (name, content) = read_attachment(data)?;
             let source = required(data, "source")?;
             let category = required(data, "category")?;
             rows.push(json!({"kind":"document","id":ctx.id,"patientId":patient,"encounterId":id,
-                "category":category,"name":name,"source":source,"created":ctx.now,"actor":ctx.actor,"status":"Indexed"}));
+                "category":category,"name":name,"source":source,"content":content,"created":ctx.now,"actor":ctx.actor,"status":"Attached"}));
         }
         "encounters.complete" if status(encounter) == "Open" => {
             finish(rows, ctx, &id, "Completed", required(data, "summary")?)?
@@ -471,6 +471,53 @@ fn consultation(
         _ => return Err("This encounter action is unavailable".into()),
     }
     Ok(())
+}
+
+// Keep attachments as inert text. Never resolve a supplied name as a filesystem path.
+fn read_attachment(data: &Value) -> Result<(String, String), String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let name = required(data, "name")?;
+    if name.len() > 200
+        || !name.to_lowercase().ends_with(".txt")
+        || name.contains(['/', '\\', ':'])
+        || name.chars().any(char::is_control)
+    {
+        return Err("Choose a plain .txt file".into());
+    }
+    let bytes = STANDARD
+        .decode(required(data, "content")?)
+        .map_err(|_| "Invalid attachment encoding")?;
+    if bytes.len() > 32 * 1024 {
+        return Err("Attachment exceeds 32 KiB".into());
+    }
+    let content = String::from_utf8(bytes).map_err(|_| "Choose a UTF-8 text file")?;
+    if content.trim().is_empty()
+        || content
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err("Choose a nonempty plain text file".into());
+    }
+    Ok((name, content))
+}
+
+#[test]
+fn attachment_is_bounded_and_stays_plain_text() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let text = "<b>Demo</b>\nŁódź";
+    let mut data = json!({"name":"report.txt","content":STANDARD.encode(text)});
+    assert_eq!(read_attachment(&data).unwrap().1, text);
+    for bad in ["../demo.txt", "demo.exe", "demo.txt.html"] {
+        data["name"] = json!(bad);
+        assert!(read_attachment(&data).is_err());
+    }
+    data["name"] = json!("report.txt");
+    for bad in [vec![0xff], vec![0], vec![b'a'; 32769]] {
+        data["content"] = json!(STANDARD.encode(bad));
+        assert!(read_attachment(&data).is_err());
+    }
+    data["content"] = json!(STANDARD.encode([b'a'; 32768]));
+    assert!(read_attachment(&data).is_ok());
 }
 
 fn finish(

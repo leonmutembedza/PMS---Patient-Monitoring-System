@@ -174,6 +174,29 @@ function WaitingRoom({rows, run, role}: PageProps) {
   </>;
 }
 
+function AttachDocument({save}: {save:(data:Row) => Promise<boolean>}) {
+  const [error,setError] = useState('');
+  return <section>
+    <Form title="Attach synthetic document · UTF-8 .txt up to 32 KiB"
+      fields={{category:['Referral','Consent','Report','Other'],source:'text',file:'file'}}
+      onSave={async ({category,source,file}) => {
+        setError('');
+        if (!file.name.toLowerCase().endsWith('.txt') || !file.size || file.size > 32768) {
+          setError('Choose a nonempty .txt file up to 32 KiB.');
+          return false;
+        }
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          return await save({category,source,name:file.name,content:btoa(String.fromCharCode(...bytes))});
+        } catch {
+          setError('Could not read the file. Choose it again.');
+          return false;
+        }
+      }} />
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
 function Encounters({rows, run}: PageProps) {
   const patients = patientOptions(rows);
   const [selected, setSelected] = useState('');
@@ -202,10 +225,12 @@ function Encounters({rows, run}: PageProps) {
         {active && <Form title="Clinical note" fields={{category:['Allergy','Diagnosis','Medical history','Surgical history',
           'Observation','Examination','Investigation','Care team','Handover','Follow-up','Other'],text:'textarea'}}
           onSave={d => send('note',d)} submit="Save draft" />}
-        <Form title="Document index · metadata only" fields={{category:['Referral','Consent','Report','Other'],name:'text',source:'text'}}
-          onSave={d => send('document',d)} />
+        <AttachDocument save={d => send('document',d)} />
       </div>
-      <Table rows={entries.filter(r => r.kind === 'document')} columns={['created','actor','name','category','source']} />
+      <Table rows={entries.filter(r => r.kind === 'document')} columns={['created','actor','name','category','source']}
+        actions={r => r.content && <details><summary>Read text</summary>
+          <pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{r.content}</pre>
+        </details>} />
       {visit.status === 'Open' && <Form title="Close outpatient visit" fields={{summary:'textarea'}}
         onSave={d => send('complete',d)} submit="Complete consultation" />}
     </section>}
