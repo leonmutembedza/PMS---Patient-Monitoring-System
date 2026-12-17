@@ -225,6 +225,15 @@ pub(super) fn apply(rows: &mut Vec<Value>, ctx: &Context, action: &str, data: &V
             let payment=find_mut(rows,"payment",&required(data,"id")?)?;
             json!({"kind":"export","report":"receipt","paymentId":payment["id"]})
         }
+        "expenses.record" => {
+            let category=required(data,"category")?;
+            let reference=required(data,"reference")?;
+            if rows.iter().any(|r| r["kind"]=="expense" && r["reference"]==reference) {
+                return Err("Expense already recorded".into());
+            }
+            json!({"kind":"expense","category":category,"reference":reference,
+                "description":required(data,"description")?,"amount":cents(data,"amountUsd")?,"currency":"USD"})
+        }
         _ => return Err("Unsupported operation".into()),
     };
     entry["id"] = json!(ctx.id);
@@ -366,4 +375,13 @@ fn payment_retries_refunds_and_adjustments_reconcile() {
     claim["status"]=json!("Submitted");
     apply(&mut rows,&demo(),"billing.claim",&claim).unwrap();
     assert_eq!(rows[0]["claim"],"Submitted");
+}
+
+#[test]
+fn record_expenses_once() {
+    let mut rows=vec![];
+    let expense=json!({"category":"Inventory","description":"demo","amountUsd":"4.09","reference":"test"});
+    apply(&mut rows,&demo(),"expenses.record",&expense).unwrap();
+    assert!(apply(&mut rows,&demo(),"expenses.record",&expense).is_err());
+    assert_eq!(rows[0]["amount"],409);
 }

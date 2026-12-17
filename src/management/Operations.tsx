@@ -105,6 +105,10 @@ export function Operations(props:PageProps) {
       <Table rows={records('claim').map(c=>({...c,invoice:c.invoiceId.slice(0,8)}))} columns={['at','invoice','patient','policy','status','actor']}/>
     </>;
   }
+  if (page==='expenses') return <>
+    <Form title="Record an expense" fields={{category:['Inventory','Staff','Equipment','Facilities','Other'],description:'text',reference:'text',amountUsd:'text'}} onSave={d=>run('expenses.record',d)}/>
+    <Table rows={records('expense').map(expenseRow)} columns={['at','category','description','amount','reference','actor']}/>
+  </>;
   return null;
 }
 
@@ -140,4 +144,8 @@ function download(name:string,data:Row) {
   link.download='pms-'+name+'.json';
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+
+function expenseRow(expense:Row) {
+  return {...expense,amount:usd(expense.amount)};
 }
