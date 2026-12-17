@@ -1,0 +1,77 @@
+.management {
+  height:100dvh; display:grid; grid-template: auto 1fr / 210px minmax(0,1fr);
+  background:var(--background); color:var(--foreground); font-size:14px; line-height:1.55;
+}
+.management header, .mg-heading, .mg-actions, .mg-search, .management header strong {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+}
+.management header {
+  grid-column:1/-1; padding:12px 20px; position:relative; z-index:4;
+  border-bottom:1px solid var(--border); background:var(--card); backdrop-filter:blur(20px);
+}
+.management header strong { font-size:16px; margin-right:12px; }
+.mg-user { margin-left:auto; color:var(--muted-foreground); }
+.management button, .management :is(input,textarea,select) {
+  font:inherit; font-size:13px; padding:7px 11px; border:1px solid var(--input); color:inherit;
+  border-radius:8px; background:var(--card); max-width:100%; min-width:0;
+}
+.management button { display:inline-flex; align-items:center; justify-content:center; gap:7px; cursor:pointer; font-weight:500; }
+.management button:hover, .management button[aria-pressed=true], .management nav button[aria-current] {
+  background:var(--accent); color:var(--accent-foreground); border-color:var(--ring);
+}
+.management button:disabled { opacity:.6; cursor:wait; }
+.management button.mg-primary { background:var(--primary); color:var(--primary-foreground); border-color:transparent; }
+.management :focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.management main:focus { outline:none; }
+.management nav { padding:0 12px 24px; background:var(--sidebar); color:var(--sidebar-foreground); border-right:1px solid var(--border); overflow:auto; }
+.management nav small, .management dt { display:block; font-size:10px; font-weight:600; color:var(--muted-foreground); letter-spacing:.1em; text-transform:uppercase; }
+.management nav small { margin:20px 10px 6px; }
+.management nav button { width:100%; justify-content:flex-start; background:transparent; border-color:transparent; gap:11px; }
+.management main { overflow:auto; min-width:0; padding:clamp(16px,2.4vw,36px); }
+.management main > * { max-width:1500px; margin-inline:auto; }
+.mg-heading h1 { font-size:26px; letter-spacing:-.03em; font-weight:650; margin-right:auto; }
+.management h2 { font-size:19px; font-weight:600; margin-block:14px; }
+.management h3, .management summary { font-size:15px; font-weight:600; margin-block:10px; }
+.management summary { cursor:pointer; }
+.management p, .mg-heading span { color:var(--muted-foreground); font-size:13px; margin-block:8px 16px; }
+.management [role=alert] { position:sticky; top:0; z-index:3; border:1px solid var(--critical); padding:12px; border-radius:8px; background:var(--popover); margin-bottom:12px; }
+.mg-search { position:relative; flex-wrap:nowrap; }
+.mg-search > div { position:absolute; top:100%; left:0; display:grid; min-width:280px; border:1px solid var(--border); background:var(--popover); backdrop-filter:blur(25px); padding:8px; border-radius:10px; }
+.mg-grid, .mg-fields, .mg-metrics { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr)); margin-block:12px; }
+.mg-fields { grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); align-items:end; }
+.mg-fields label { display:grid; gap:5px; font-size:12px; font-weight:500; }
+.mg-fields :is(input,select,textarea) { width:100%; background:var(--background); }
+.management option { color:CanvasText; background:Canvas; }
+.mg-fields textarea { min-height:80px; }
+.mg-metrics { grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); }
+.mg-card, .mg-table, .mg-metrics button, .mg-empty {
+  background:var(--card); border:1px solid var(--border); border-radius:13px; min-width:0; padding:18px;
+  margin-block:14px; backdrop-filter:blur(20px);
+}
+.mg-grid > .mg-card { margin:0; }
+.mg-card .mg-table, .mg-card .mg-empty { background:transparent; border:none; }
+.mg-card h3:first-child { margin-top:0; }
+.mg-card h3 button { padding:0; font:inherit; background:none; border:none; }
+.mg-metrics button { display:grid; grid-template-columns:20px 1fr; text-align:left; margin:0; padding:16px; }
+.mg-metrics svg, .management header strong svg { color:var(--primary); }
+.mg-metrics strong { grid-column:1/-1; font-size:27px; font-variant-numeric:tabular-nums; }
+.mg-table { overflow:auto; padding:0; }
+.mg-table table { width:100%; border-collapse:collapse; text-align:left; font-size:13px; }
+.mg-table :is(td,th) { padding:12px; overflow-wrap:anywhere; min-width:90px; max-width:360px; }
+.mg-table th { background:var(--muted); font-size:12px; font-weight:500; color:var(--muted-foreground); }
+.mg-table td { border-top:1px solid var(--border); }
+.mg-table tr:hover { background:var(--surface-subtle); }
+.mg-actions { margin-block:8px; }
+.mg-table .mg-actions { min-width:140px; margin:0; }
+.mg-actions button { padding:5px 9px; }
+@media(max-width:900px) {
+  .management { grid-template:auto auto 1fr / minmax(0,1fr); }
+  .management nav { display:flex; padding:6px; overflow:auto; white-space:nowrap; }
+  .management nav small,.mg-user { display:none; }
+  .management header { padding:8px; }
+}
+@media print {
+  .management { display:block; height:auto; }
+  .management header,.management nav,.management button,.management form { display:none; }
+  .management main,.mg-table { overflow:visible; }
+}
