@@ -36,6 +36,8 @@ pub enum AuthError {
     InvalidDepartments,
     #[error("you cannot delete your own account")]
     CannotDeleteSelf,
+    #[error("another administrator must change your access")]
+    CannotChangeOwnAccess,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +51,12 @@ pub struct UserSession {
     pub departments: Vec<String>,
     pub issued_at: u64,
     pub expires_at: u64,
+}
+
+impl UserSession {
+    pub fn can_monitor(&self) -> bool {
+        self.permissions.iter().any(|grant| grant == "monitoring:read")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,6 +174,9 @@ impl AuthStore {
 
     fn seed_role_permissions(&self) -> Result<(), AuthError> {
         let permissions = [
+            ("monitoring", "read"),
+            ("management", "read"),
+            ("playback", "manage"),
             ("patients", "read"),
             ("patients", "write"),
             ("observations", "read"),
@@ -180,29 +191,30 @@ impl AuthStore {
                 params![Uuid::new_v4().to_string(), resource, action],
             )?;
         }
-        self.connection.execute(
-            "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, 'ADMIN')",
-            params![Uuid::new_v4().to_string()],
-        )?;
-        self.connection.execute(
-            "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, 'CLINICIAN')",
-            params![Uuid::new_v4().to_string()],
-        )?;
-        self.connection.execute(
-            "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, 'NURSE')",
-            params![Uuid::new_v4().to_string()],
-        )?;
-        self.connection.execute(
-            "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, 'DOCTOR')",
-            params![Uuid::new_v4().to_string()],
-        )?;
+        for role in [
+            "ADMIN", "CLINICIAN", "NURSE", "DOCTOR", "RECEPTIONIST",
+            "PHARMACIST", "LAB_TECH", "ACCOUNTANT", "COORDINATOR",
+        ] {
+            self.connection.execute(
+                "INSERT OR IGNORE INTO roles(id, name) VALUES (?1, ?2)",
+                params![Uuid::new_v4().to_string(), role],
+            )?;
+            self.connection.execute(
+                "INSERT OR IGNORE INTO role_permissions(role_id, permission_id)
+                 SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+                 WHERE r.name = ?1 AND p.action = 'read'
+                 AND (p.resource = 'management' OR
+                     (r.name = 'COORDINATOR' AND p.resource IN ('monitoring','patients','observations')))",
+                [role],
+            )?;
+        }
         let clinical_role_ids = self
             .connection
             .prepare("SELECT id FROM roles WHERE name IN ('CLINICIAN', 'NURSE', 'DOCTOR')")?
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         let clinical_permission_ids = self.connection.prepare(
-            "SELECT id FROM permissions WHERE (resource, action) IN (('patients','read'), ('patients','write'), ('observations','read'), ('alerts','acknowledge'), ('exports','create'))"
+            "SELECT id FROM permissions WHERE (resource, action) IN (('monitoring','read'), ('playback','manage'), ('patients','read'), ('patients','write'), ('observations','read'), ('alerts','acknowledge'), ('exports','create'))"
         )?.query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         for role_id in clinical_role_ids {
@@ -506,6 +518,9 @@ impl AuthStore {
     }
 
     pub fn set_user_role(&self, user_id: &str, role: &str) -> Result<(), AuthError> {
+        if self.current_session.as_ref().is_some_and(|s| s.user_id == user_id) {
+            return Err(AuthError::CannotChangeOwnAccess);
+        }
         let role_id: String = self
             .connection
             .query_row(
@@ -686,6 +701,32 @@ fn hash_password(password: &str) -> Result<String, AuthError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_grants_follow_role_changes_and_survive_reseeding() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store.bootstrap_admin("admin", "correct horse battery", "Admin").unwrap();
+        let admin = store.login("admin", "correct horse battery").unwrap();
+        assert!(admin.can_monitor());
+        assert!(store.has_permission("management", "read"));
+        assert!(store.set_user_role(&admin.user_id, "RECEPTIONIST").is_err());
+        let staff = store.create_user("staff", "another secure password", "DOCTOR", &["ED".into()]).unwrap();
+        store.seed_role_permissions().unwrap();
+        for role in ["DOCTOR", "NURSE", "CLINICIAN", "COORDINATOR", "RECEPTIONIST", "PHARMACIST", "LAB_TECH", "ACCOUNTANT"] {
+            store.set_user_role(&staff.user_id, role).unwrap();
+            let grants = store.user_permissions(&staff.user_id).unwrap();
+            let clinical = matches!(role, "DOCTOR" | "NURSE" | "CLINICIAN");
+            let monitoring = clinical || role == "COORDINATOR";
+            assert!(grants.contains(&"management:read".to_string()));
+            for grant in ["monitoring:read", "patients:read", "observations:read"] {
+                assert_eq!(grants.contains(&grant.to_string()), monitoring, "{role}: {grant}");
+            }
+            for grant in ["playback:manage", "alerts:acknowledge", "exports:create"] {
+                assert_eq!(grants.contains(&grant.to_string()), clinical, "{role}: {grant}");
+            }
+        }
+        assert!(!store.login("staff", "another secure password").unwrap().can_monitor());
+    }
 
     #[test]
     fn bootstrap_login_permission_and_logout_work() {

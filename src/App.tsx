@@ -5,12 +5,12 @@ import { PatientDetail } from './components/PatientDetail';
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Moon, Sun, Sparkles, Search, FileClock, Users, Bell, CircleGauge, OctagonAlert, ChevronDown } from 'lucide-react';
 import { useState, useEffect, useMemo, useCallback, type FormEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { FilterBar, FilterType } from './components/FilterBar';
 import { PatientRoster } from './components/PatientRoster';
 import { Sidebar, DEPARTMENTS } from './components/Sidebar';
 import { MenuDialogs } from './components/MenuDialogs';
-import { AdminPanel } from './components/AdminPanel';
+import { AdminPanel, staffRoles } from './components/AdminPanel';
 import { AiSettingsDialog } from './components/AiSettingsDialog';
 import { exportPatientCsv, exportDepartmentCsv } from './services/exportService';
 import { cycleAppearance, readAppearance, shouldCycleAppearance, type Appearance } from './services/appearance';
@@ -107,13 +107,15 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
 
   // 1. Initial State & Real-time Tauri IPC Subscription
   useEffect(() => {
+    let active = true;
     invoke<WardSimulationState>('get_ward_state')
       .then((state) => {
+        if (!active) return;
         setSimulationState(state);
         // Pre-fetch all cohort trajectories for sparklines and timeline analysis
         state.patients.forEach((p) => {
           invoke<PatientCohortRecord | null>('get_patient_details', { patientId: p.id }).then((rec) => {
-            if (rec) {
+            if (active && rec) {
               setCohorts((prev) => ({ ...prev, [p.id]: rec }));
             }
           });
@@ -121,14 +123,15 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
       })
       .catch((err) => console.error('Failed to load initial ward state:', err));
 
-    const unlistenPromise = listen<WardSimulationState>('simulation-update', (event) => {
-      setSimulationState(event.payload);
+    const unlistenPromise = getCurrentWebviewWindow().listen<WardSimulationState>(`simulation-update-${session.session_id}`, (event) => {
+      if (active) setSimulationState(event.payload);
     });
 
     return () => {
-      unlistenPromise.then((unlisten) => unlisten());
+      active = false;
+      unlistenPromise.then((unlisten) => unlisten()).catch(console.error);
     };
-  }, []);
+  }, [session.session_id]);
 
   // Update frozen vs live patient order
   useEffect(() => {
@@ -182,7 +185,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
 
   // 2. Playback Commands
   const handleTogglePlay = async () => {
-    if (!simulationState) return;
+    if (!simulationState || !session.permissions.includes('playback:manage')) return;
     try {
       const updated = await invoke<WardSimulationState>('set_playback', {
         isPlaying: !simulationState.is_playing,
@@ -196,6 +199,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
 
   // 3. Clinical Alert Actions with Audit Logging
   const handleAcknowledge = async (alertId: string) => {
+    if (!session.permissions.includes('alerts:acknowledge')) return;
     try {
       const updated = await invoke<WardSimulationState>('acknowledge_alert', { alertId });
       setSimulationState(updated);
@@ -208,7 +212,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
 
       setAuditTrail((prev) => ({
         ...prev,
-        [alertId]: { role: 'Bedside ICU RN', time: timeStr },
+        [alertId]: { role: session.roles.join(', '), time: timeStr },
       }));
     } catch (e) {
       console.error(e);
@@ -457,11 +461,11 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
           <div className="relative" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsAccountMenuOpen(false); }}>
             <button type="button" aria-haspopup="menu" aria-expanded={isAccountMenuOpen} onClick={() => setIsAccountMenuOpen(value => !value)} className="flex items-center gap-2 rounded-lg p-1.5 text-left hover:bg-accent">
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-xs font-bold text-primary">{session.display_name.slice(0, 2).toUpperCase()}</span>
-              <span className="hidden xl:block"><span className="block text-xs font-semibold">{session.display_name}</span><span className="block text-xs text-muted-foreground">{session.roles.includes('ADMIN') ? 'Administrator' : session.roles.includes('NURSE') ? 'Nurse' : 'Doctor'}</span></span>
+              <span className="hidden xl:block"><span className="block text-xs font-semibold">{session.display_name}</span><span className="block text-xs text-muted-foreground">{staffRoles[session.roles[0]]}</span></span>
               <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
             </button>
             {isAccountMenuOpen && <div role="menu" className="absolute right-0 top-full z-[100] mt-2 w-52 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
-              <div className="border-b border-border px-3 py-2"><p className="truncate text-sm font-medium">{session.display_name}</p><p className="mt-1 text-xs text-muted-foreground">{session.roles.includes('ADMIN') ? 'Administrator' : session.roles.includes('NURSE') ? 'Nurse' : 'Doctor'}</p></div>
+              <div className="border-b border-border px-3 py-2"><p className="truncate text-sm font-medium">{session.display_name}</p><p className="mt-1 text-xs text-muted-foreground">{staffRoles[session.roles[0]]}</p></div>
               {session.permissions.includes('administration:manage') && <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); setIsAdminPanelOpen(true); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">Staff</button>}
               <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); setIsAiSettingsOpen(true); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">AI settings</button>
               <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); onLogout(); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">Sign out</button>
@@ -567,13 +571,13 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
 
       <footer className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-3 py-2 lg:h-12 lg:flex-nowrap lg:py-0">
         <div className="hidden items-center gap-2 text-xs text-muted-foreground md:flex"><Wifi className="h-3.5 w-3.5 text-muted-foreground" /><span>Simulated telemetry</span><span className="text-border">|</span><span>Synthetic cohort</span></div>
-        <div className="flex min-w-0 flex-1 items-center justify-center gap-2 sm:gap-3">
+        <fieldset disabled={!session.permissions.includes('playback:manage')} className="flex min-w-0 flex-1 items-center justify-center gap-2 sm:gap-3 disabled:opacity-60">
           <button type="button" aria-label={isPlaying ? "Pause replay" : "Play replay"} title={isPlaying ? "Pause replay" : "Play replay"} onClick={() => handleTogglePlay()} className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-foreground hover:bg-accent">{isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}</button>
           <span className="text-sm font-semibold tabular-nums">{formatSimulationTime(simulationMinute)}</span>
           <input type="range" min="0" max={1440} value={simulationMinute} onChange={(event) => updateReplay('scrub_time', { targetMinute: Number(event.target.value) })} className="hidden min-w-24 max-w-64 flex-1 sm:block" aria-label="Replay timeline" />
           <button type="button" onClick={() => updateReplay('set_playback', { isPlaying, speed: speed === 1 ? 2 : speed === 2 ? 5 : speed === 5 ? 10 : 1 })} className="rounded-md border border-border px-2 py-1 text-xs font-semibold tabular-nums text-muted-foreground" title="Change replay speed">{speed}×</button>
           <button type="button" onClick={async () => { await updateReplay('set_playback', { isPlaying: false, speed }); await updateReplay('scrub_time', { targetMinute: 0 }); }} className="rounded-lg p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground" title="Reset replay" aria-label="Reset replay"><RotateCcw className="h-3.5 w-3.5" /></button>
-        </div>
+        </fieldset>
         <div className="hidden items-center gap-3 md:flex"><button type="button" onClick={() => setActiveDialog('PREFERENCES')} className="text-muted-foreground hover:text-foreground" title="Monitoring preferences" aria-label="Open monitoring preferences"><Settings2 className="h-3.5 w-3.5" /></button><button type="button" onClick={() => setActiveDialog('SHORTCUTS')} className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"><CheckCircle2 className="h-3.5 w-3.5 text-success" />Shortcuts <kbd className="rounded border border-border px-1 py-0.5">?</kbd></button></div>
       </footer>
 

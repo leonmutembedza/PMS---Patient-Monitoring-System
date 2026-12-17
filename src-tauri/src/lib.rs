@@ -5,6 +5,7 @@ mod data;
 mod engine;
 mod google;
 mod interop;
+mod management;
 mod mimic;
 mod models;
 mod repository;
@@ -26,7 +27,10 @@ fn require_permission(
     let store = auth
         .lock()
         .map_err(|_| "authentication state is unavailable".to_string())?;
-    if store.has_permission(resource, action) {
+    let monitoring = matches!(resource, "patients" | "alerts" | "observations" | "playback");
+    if (!monitoring || store.has_permission("monitoring", "read"))
+        && store.has_permission(resource, action)
+    {
         Ok(())
     } else {
         let _ = store.record_security_event("AUTHORIZATION_DENIED", resource, action);
@@ -299,7 +303,7 @@ fn set_playback(
     sim: State<'_, Arc<SimulationManager>>,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
-    require_permission(&auth, "observations", "read")?;
+    require_permission(&auth, "playback", "manage")?;
     let departments = current_departments(&auth)?;
     Ok(filter_ward_state(sim.set_playback(is_playing, speed), &departments))
 }
@@ -310,7 +314,7 @@ fn scrub_time(
     sim: State<'_, Arc<SimulationManager>>,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
-    require_permission(&auth, "observations", "read")?;
+    require_permission(&auth, "playback", "manage")?;
     let departments = current_departments(&auth)?;
     Ok(filter_ward_state(sim.scrub_time(target_minute), &departments))
 }
@@ -346,7 +350,7 @@ fn simulation_tick(
     sim: State<'_, Arc<SimulationManager>>,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<WardSimulationState, String> {
-    require_permission(&auth, "observations", "read")?;
+    require_permission(&auth, "playback", "manage")?;
     let departments = current_departments(&auth)?;
     Ok(filter_ward_state(sim.tick(delta_minutes), &departments))
 }
@@ -377,19 +381,22 @@ pub fn run() {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(1000));
                     let updated_state = sim_for_bg.tick(1);
-                    let departments = auth_for_bg
+                    let session = auth_for_bg
                         .lock()
                         .ok()
-                        .and_then(|store| store.current_session().map(|session| session.departments));
-                    if let Some(departments) = departments {
-                        let scoped_state = filter_ward_state(updated_state, &departments);
-                        let _ = handle.emit("simulation-update", &scoped_state);
+                        .and_then(|store| store.current_session())
+                        .filter(UserSession::can_monitor);
+                    if let Some(session) = session {
+                        let scoped_state = filter_ward_state(updated_state, &session.departments);
+                        let event = format!("simulation-update-{}", session.session_id);
+                        let _ = handle.emit_to("main", &event, &scoped_state);
                     }
                 }
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            management::management_command,
             bootstrap_admin,
             login,
             google::login_google,

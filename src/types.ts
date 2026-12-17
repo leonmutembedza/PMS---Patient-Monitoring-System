@@ -112,6 +112,8 @@ export interface WardSimulationState {
 }
 
 export interface UserSession {
+  session_id: string;
+  expires_at: number;
   user_id: string;
   username: string;
   display_name: string;
