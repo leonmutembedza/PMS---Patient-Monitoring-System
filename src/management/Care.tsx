@@ -67,5 +67,107 @@ function Registry(props: PageProps) {
 }
 
 export function Care(props: PageProps) {
+  if (props.page === 'appointments') return <Schedule {...props} />;
+  if (props.page === 'queue') return <WaitingRoom {...props} />;
   return <Registry {...props} />;
+}
+
+function patientOptions(rows: Row[]) {
+  return Object.fromEntries(rows.filter(r => r.kind === 'patient' && r.status !== 'Archived').map(r => [r.id, r.name + ' · ' + r.mrn]));
+}
+
+function clinical(role: string) {
+  return ['ADMIN','DOCTOR','CLINICIAN','NURSE'].includes(role);
+}
+
+function localDay(d: Date) {
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function Schedule({rows, run}: PageProps) {
+  const [day, setDay] = useState(localDay(new Date()));
+  const [view, setView] = useState('Day');
+  const [provider, setProvider] = useState('');
+  const patients = patientOptions(rows);
+  const hours = rows.filter(r => r.kind === 'availability');
+  const providers = [...new Set<string>(hours.map(r => r.provider))];
+  const start = new Date(day + 'T00:00');
+  const end = new Date(start);
+  if (view === 'Month') {
+    start.setDate(1);
+    end.setDate(1);
+    end.setMonth(start.getMonth() + 1);
+  } else end.setDate(start.getDate() + (view === 'Week' ? 7 : 1));
+  const appointments = rows.filter(r => r.kind === 'appointment' && (!provider || provider === r.provider)
+    && new Date(r.start) >= start && new Date(r.start) < end)
+    .sort((a,b) => a.start.localeCompare(b.start))
+    .map(r => ({ ...r, patient: patients[r.patientId] || 'Archived', localTime: new Date(r.start).toLocaleString() }));
+  const timeFields = {provider: providers, start:'datetime-local'};
+  const utc = (s:string) => new Date(s).toISOString();
+  const local = (s:string) => new Date(s).toLocaleString();
+  return <>
+    <p>30-minute slots · Start on the hour or half-hour · {Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
+    <div className="mg-grid">
+      <Form title="Provider availability" fields={{provider:'text',start:'datetime-local',end:'datetime-local'}}
+        onSave={d => run('appointments.hours',{...d,start:utc(d.start),end:utc(d.end)})} />
+      <Form title="Book a visit" fields={{patientId: patients, ...timeFields}} submit="Book"
+        onSave={async d => {
+          const saved = await run('appointments.book',{...d,start:utc(d.start)});
+          if (saved) { setDay(d.start.slice(0,10)); setProvider(''); }
+          return saved;
+        }} />
+    </div>
+    <details className="mg-card">
+      <summary>Available provider hours</summary>
+      <Table rows={hours.map(r => ({...r,start:local(r.start),end:local(r.end)}))} columns={['provider','start','end']} />
+    </details>
+    <div className="mg-actions">
+      <h2>Appointment agenda</h2>
+      <input type="date" aria-label="Agenda start" value={day} onChange={e => setDay(e.target.value || localDay(new Date()))} />
+      <select aria-label="Agenda range" value={view} onChange={e => setView(e.target.value)}>
+        <option>Day</option><option>Week</option><option>Month</option>
+      </select>
+      <select aria-label="Provider" value={provider} onChange={e => setProvider(e.target.value)}>
+        <option value="">All providers</option>{providers.map(p => <option key={p}>{p}</option>)}
+      </select>
+    </div>
+    <Table rows={appointments} columns={['localTime','patient','provider','status']} actions={r =>
+      ['Scheduled','Confirmed'].includes(r.status) && <>
+        <button onClick={() => run('appointments.checkin',r)}>Check in</button>
+        {r.status === 'Scheduled' ? <button onClick={() => run('appointments.confirm',r)}>Confirm</button>
+          : <button onClick={() => run('appointments.noShow',r)}>No show</button>}
+        <button onClick={() => run('appointments.cancel',r)}>Cancel</button>
+        <details><summary>Reschedule</summary>
+          <Form title="New slot" fields={timeFields}
+            onSave={d => run('appointments.reschedule',{...d,start:utc(d.start),id:r.id,patientId:r.patientId})} />
+        </details>
+      </>} />
+  </>;
+}
+
+function WaitingRoom({rows, run, role}: PageProps) {
+  const patients = patientOptions(rows);
+  const waiting = rows.filter(r => r.kind === 'queue' && ['Waiting','Called','Consultation'].includes(r.status))
+    .sort((a,b) => Number(!!b.priority)-Number(!!a.priority) || a.number-b.number)
+    .map((r):Row => ({...r, patient:patients[r.patientId], arrival: new Date(r.arrived).toLocaleTimeString(),
+      wait: r.status === 'Consultation' ? '—' : Math.max(0,Math.floor((Date.now()-Date.parse(r.arrived))/60000)) + ' min'}));
+  const next = waiting.find(r => r.status === 'Waiting');
+  return <>
+    <Form title="Walk-in check-in" fields={{patientId:patients}} submit="Join queue" onSave={d => run('queue.walkin',d)} />
+    <div className="mg-actions"><h2>Waiting room</h2>
+      {next && <button onClick={() => run('queue.call',next)}>Call next · #{next.number}</button>}
+    </div>
+    <Table rows={waiting} columns={['number','patient','location','priority','arrival','wait','status']}
+      actions={r => r.status !== 'Consultation' && <>
+        {r.status === 'Waiting' ? <button onClick={() => run('queue.call',r)}>Call</button> :
+          <button onClick={() => run('queue.return',r)}>Return to queue</button>}
+        <button onClick={() => run('queue.unavailable',r)}>Unavailable</button>
+        <details><summary>Transfer</summary>
+          <Form title="Within department" fields={{location:'text'}} onSave={d => run('queue.transfer',{...r,...d})}/>
+        </details>
+        {clinical(role) && r.status === 'Waiting' && !r.priority && <details><summary>Prioritize</summary>
+          <Form title="Priority change" fields={{reason:'text'}} onSave={d => run('queue.priority',{...r,...d})}/>
+        </details>}
+      </>} />
+  </>;
 }

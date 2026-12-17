@@ -82,6 +82,8 @@ pub(super) fn apply(rows: &mut Vec<Value>, ctx: &Context, action: &str, data: &V
             patient["status"] = json!(if action=="patients.archive" {"Archived"} else {"Active"});
             Ok(())
         }
+        "appointments.book"|"appointments.hours"|"appointments.reschedule" => booking(rows,ctx,action,data),
+        _ if action.starts_with("appointments.") || action.starts_with("queue.") => visit(rows,ctx,action,data),
         _ => Err("Unknown care action".into())
     }
 }
@@ -111,5 +113,137 @@ mod registry_tests {
         apply(&mut rows,&ctx,"patients.restore",&edit).unwrap();
         assert!(active_patient(&rows,&patient).is_ok());
         assert!(validate_day("2025-02-29").is_err());
+    }
+}
+
+// Fixed half-hour slots, normalized to UTC by the date-time picker.
+fn slot(data: &Value, key: &str) -> Result<String,String> {
+    let v = required(data,key)?;
+    if v.len()!=24 || !v.is_ascii() || &v[10..11]!="T" || !matches!(&v[13..],":00:00.000Z"|":30:00.000Z") ||
+        !v[11..13].bytes().all(|c| c.is_ascii_digit()) || &v[11..13]>"23" {
+        return Err("Select a half-hour time slot".into())
+    }
+    validate_day(&v[..10])?;
+    Ok(v)
+}
+
+fn booking(rows: &mut Vec<Value>,ctx: &Context, action:&str, data:&Value)->Result<(),String> {
+    let start=slot(data,"start")?;
+    let provider=required(data,"provider")?;
+    let same_provider=|r: &Value| r["provider"].as_str().is_some_and(|p| p.to_lowercase()==provider.to_lowercase());
+    if action=="appointments.hours" {
+        let end=slot(data,"end")?;
+        if end<=start { return Err("Availability must end after it starts".into()) }
+        if rows.iter().any(|r| r["kind"]=="availability" && same_provider(r) && r["start"].as_str().unwrap_or("")<end.as_str() && r["end"].as_str().unwrap_or("")>start.as_str()) {
+            return Err("Provider availability overlaps".into())
+        }
+        rows.push(json!({"kind":"availability","id":ctx.id,"provider":provider,"start":start,"end":end}));
+        return Ok(())
+    }
+    let id=if action=="appointments.reschedule" {required(data,"id")?} else {ctx.id.clone()};
+    let patient = active_patient(rows,data)?;
+    if !rows.iter().any(|r|r["kind"]=="availability" && same_provider(r) && r["start"].as_str().unwrap_or("")<=start.as_str() && start.as_str()<r["end"].as_str().unwrap_or("")) {
+        return Err("Provider unavailable. Add hours or select another slot.".into())
+    }
+    if rows.iter().any(|r| r["kind"]=="appointment" && r["id"]!=id && r["start"]==start &&
+        (same_provider(r)||r["patientId"]==patient) && !matches!(status(r),"Cancelled"|"No show")) {
+        return Err("Provider or patient already booked for this slot".into())
+    }
+    if action=="appointments.reschedule" {
+        let r=find_mut(rows,"appointment",&id)?;
+        if r["patientId"]!=patient || !matches!(status(r),"Scheduled"|"Confirmed") { return Err("Cannot reschedule this booking".into()) }
+        let previous=json!({"kind":"scheduleEvent","id":ctx.id,"patientId":patient,"appointmentId":id,"start":r["start"],"provider":r["provider"],"status":"Rescheduled","created":ctx.now});
+        r["provider"]=json!(provider);
+        r["start"]=json!(start);
+        r["status"]=json!("Scheduled");
+        rows.push(previous);
+    } else {
+        rows.push(json!({"kind":"appointment","id":id,"patientId":patient,"provider":provider,"start":start,"status":"Scheduled","created":ctx.now}));
+    }
+    Ok(())
+}
+
+fn visit(rows:&mut Vec<Value>,ctx:&Context,action:&str,data:&Value)->Result<(),String> {
+    let patient=active_patient(rows,data)?;
+    if matches!(action,"appointments.checkin"|"queue.walkin") {
+        let appointment=data["id"].as_str().unwrap_or("");
+        if action=="appointments.checkin" && !appointment.is_empty() && rows.iter().any(|r|r["kind"]=="queue" && r["appointmentId"]==appointment && r["patientId"]==patient) {return Ok(())}
+        if rows.iter().any(|r| r["patientId"]==patient && matches!(status(r),"Waiting"|"Called"|"Consultation"|"Open"|"Admitted")) {
+            return Err("Patient is already in care".into())
+        }
+        if action=="appointments.checkin" {
+            let r=find_mut(rows,"appointment",appointment)?;
+            if r["patientId"]!=patient || !matches!(status(r),"Scheduled"|"Confirmed") {return Err("Cannot check in this appointment".into())}
+            r["status"]=json!("Checked in");
+        }
+        let number=rows.iter().filter(|r|r["kind"]=="queue").count()+1;
+        rows.push(json!({"kind":"queue","id":ctx.id,"number":number,"patientId":patient,"arrived":ctx.now,
+            "appointmentId":if action=="appointments.checkin" {appointment} else {""},"status":"Waiting","location":"Reception"}));
+        return Ok(())
+    }
+    let id=required(data,"id")?;
+    if action.starts_with("appointments.") {
+        let r=find_mut(rows,"appointment",&id)?;
+        if r["patientId"]!=patient {return Err("Invalid booking".into())}
+        r["status"]=json!(match (action,status(r)) {
+            ("appointments.confirm","Scheduled")=>"Confirmed",
+            ("appointments.cancel","Scheduled"|"Confirmed")=>"Cancelled",
+            ("appointments.noShow","Confirmed")=>"No show",
+            _=>return Err("Invalid booking transition".into())
+        });
+        return Ok(())
+    }
+    let r=find_mut(rows,"queue",&id)?;
+    if r["patientId"]!=patient {return Err("Invalid queue entry".into())}
+    match (action,status(r)) {
+        ("queue.call","Waiting")=>r["status"]=json!("Called"),
+        ("queue.return","Called")=>r["status"]=json!("Waiting"),
+        ("queue.unavailable","Called"|"Waiting")=>{
+            r["status"]=json!("Unavailable");
+            let appointment=r["appointmentId"].as_str().unwrap_or("").to_string();
+            if !appointment.is_empty(){ find_mut(rows,"appointment",&appointment)?["status"]=json!("No show"); }
+        }
+        ("queue.transfer","Called"|"Waiting")=> r["location"]=json!(required(data,"location")?),
+        ("queue.priority","Waiting")=>{
+            if !matches!(ctx.role.as_str(),"ADMIN"|"DOCTOR"|"CLINICIAN"|"NURSE") {return Err("Clinical permission required".into())}
+            r["priority"]=json!("Priority");
+            rows.push(json!({"kind":"scheduleEvent","id":ctx.id,"created":ctx.now,"patientId":patient,"event":required(data,"reason")?,"status":"Priority","actor":ctx.actor}));
+        }
+        _=>return Err("Invalid queue action".into())
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod scheduling_tests {
+    use super::*;
+    #[test]
+    fn booking_conflicts_rescheduling_and_idempotent_checkin() {
+        let mut rows = vec![json!({"kind":"patient","id":"p"}),json!({"kind":"patient","id":"q"})];
+        let mut c=Context::default();
+        c.id="hours".into();
+        let mut data=json!({"patientId":"p","provider":"Demo","start":"2026-07-02T09:00:00.000Z","end":"2026-07-02T10:00:00.000Z"});
+        assert!(booking(&mut rows,&c,"appointments.book",&data).is_err());
+        booking(&mut rows,&c,"appointments.hours",&data).unwrap();
+        c.id="book".into();
+        booking(&mut rows,&c,"appointments.book",&data).unwrap();
+        c.id="other".into();
+        data["patientId"]=json!("q");
+        assert!(booking(&mut rows,&c,"appointments.book",&data).is_err());
+        data["patientId"]=json!("p");
+        data["id"]=json!("book");
+        data["start"]=json!("2026-07-02T09:30:00.000Z");
+        booking(&mut rows,&c,"appointments.reschedule",&data).unwrap();
+        assert_eq!(rows.last().unwrap()["status"],"Rescheduled");
+        c.id="check".into();
+        for _ in 0..2 {visit(&mut rows,&c,"appointments.checkin",&data).unwrap();}
+        assert_eq!(rows.iter().filter(|r|r["kind"]=="queue").count(),1);
+        assert!(visit(&mut rows,&c,"appointments.cancel",&data).is_err());
+        data["id"]=json!("check");
+        visit(&mut rows,&c,"queue.call",&data).unwrap();
+        assert!(visit(&mut rows,&c,"queue.call",&data).is_err());
+        visit(&mut rows,&c,"queue.return",&data).unwrap();
+        visit(&mut rows,&c,"queue.unavailable",&data).unwrap();
+        assert_eq!(rows[3]["status"],"No show");
     }
 }
