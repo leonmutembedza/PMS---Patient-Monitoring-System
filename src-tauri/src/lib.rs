@@ -27,7 +27,7 @@ fn require_permission(
     let store = auth
         .lock()
         .map_err(|_| "authentication state is unavailable".to_string())?;
-    let monitoring = matches!(resource, "patients" | "alerts" | "observations" | "playback");
+    let monitoring = matches!(resource, "patients" | "alerts" | "observations" | "playback" | "insights");
     if (!monitoring || store.has_permission("monitoring", "read"))
         && store.has_permission(resource, action)
     {
@@ -103,7 +103,7 @@ async fn generate_patient_insight(
     config: ai_insights::AiProviderConfig,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
 ) -> Result<String, String> {
-    require_permission(&auth, "patients", "read")?;
+    require_permission(&auth, "insights", "use")?;
     auth.lock()
         .map_err(|_| "authentication state is unavailable".to_string())?
         .record_security_event(
@@ -117,24 +117,25 @@ async fn generate_patient_insight(
 
 #[tauri::command]
 fn save_ai_api_key(provider: String, api_key: String, auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<(), String> {
-    require_permission(&auth, "patients", "read")?;
+    require_permission(&auth, "insights", "use")?;
     ai_insights::save_api_key(provider, api_key)
 }
 
 #[tauri::command]
 fn clear_ai_api_key(provider: String, auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<(), String> {
-    require_permission(&auth, "patients", "read")?;
+    require_permission(&auth, "insights", "use")?;
     ai_insights::clear_api_key(provider)
 }
 
 #[tauri::command]
 fn has_ai_api_key(provider: String, auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<bool, String> {
-    require_permission(&auth, "patients", "read")?;
+    require_permission(&auth, "insights", "use")?;
     ai_insights::has_api_key(provider)
 }
 
 #[tauri::command]
-async fn list_openrouter_models() -> Result<Vec<ai_insights::OpenRouterModel>, String> {
+async fn list_openrouter_models(auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<Vec<ai_insights::OpenRouterModel>, String> {
+    require_permission(&auth, "insights", "use")?;
     ai_insights::list_openrouter_models().await
 }
 

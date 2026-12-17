@@ -176,6 +176,7 @@ impl AuthStore {
         let permissions = [
             ("monitoring", "read"),
             ("management", "read"),
+            ("insights", "use"),
             ("playback", "manage"),
             ("patients", "read"),
             ("patients", "write"),
@@ -214,7 +215,7 @@ impl AuthStore {
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         let clinical_permission_ids = self.connection.prepare(
-            "SELECT id FROM permissions WHERE (resource, action) IN (('monitoring','read'), ('playback','manage'), ('patients','read'), ('patients','write'), ('observations','read'), ('alerts','acknowledge'), ('exports','create'))"
+            "SELECT id FROM permissions WHERE (resource, action) IN (('monitoring','read'), ('insights','use'), ('playback','manage'), ('patients','read'), ('patients','write'), ('observations','read'), ('alerts','acknowledge'), ('exports','create'))"
         )?.query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         for role_id in clinical_role_ids {
@@ -749,7 +750,7 @@ mod tests {
             for grant in ["monitoring:read", "patients:read", "observations:read"] {
                 assert_eq!(grants.contains(&grant.to_string()), monitoring, "{role}: {grant}");
             }
-            for grant in ["playback:manage", "alerts:acknowledge", "exports:create"] {
+            for grant in ["playback:manage", "alerts:acknowledge", "exports:create", "insights:use"] {
                 assert_eq!(grants.contains(&grant.to_string()), clinical, "{role}: {grant}");
             }
         }

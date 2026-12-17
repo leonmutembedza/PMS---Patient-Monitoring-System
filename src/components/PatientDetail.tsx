@@ -29,6 +29,7 @@ interface PatientDetailProps {
   cohort?: PatientCohortRecord;
   canAcknowledge: boolean;
   canExport: boolean;
+  canUseInsights: boolean;
   simulationMinute: number;
   onClose: () => void;
   onAcknowledge: (alertId: string) => void;
@@ -48,7 +49,7 @@ const insightPrompts = [
   { label: "Check data quality", question: "What data is missing, stale, or marked as unreliable?" },
 ];
 
-export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simulationMinute, onClose, onAcknowledge, onSnooze, onExport }: PatientDetailProps) {
+export function PatientDetail({ patient, cohort, canAcknowledge, canExport, canUseInsights, simulationMinute, onClose, onAcknowledge, onSnooze, onExport }: PatientDetailProps) {
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [expanded, setExpanded] = useState(false);
   const [insightMessages, setInsightMessages] = useState<InsightMessage[]>([]);
@@ -252,7 +253,7 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
             ["labs", "Labs & meds"],
             ["signals", "Signals"],
             ["insights", "AI insights"],
-          ] as Array<[DetailTab, string]>).map(([id, label]) => (
+          ] as Array<[DetailTab, string]>).filter(([id]) => id !== "insights" || canUseInsights).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={activeTab === id} onClick={() => setActiveTab(id)} className={`rounded-none border-b-2 px-3 py-3 text-xs font-medium transition-colors ${activeTab === id ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{label}</button>
           ))}
         </div>
@@ -370,7 +371,7 @@ export function PatientDetail({ patient, cohort, canAcknowledge, canExport, simu
 
           {activeTab === "signals" && <BiosignalPanel patient={patient} simulationMinute={simulationMinute} />}
 
-          {activeTab === "insights" && (
+          {canUseInsights && activeTab === "insights" && (
             <section className="space-y-4" aria-label="AI patient insights">
               <div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-primary"/><h3 className="text-sm font-semibold">Ask about this patient</h3></div>
               <div className="flex flex-wrap gap-2" aria-label="Suggested patient data questions">

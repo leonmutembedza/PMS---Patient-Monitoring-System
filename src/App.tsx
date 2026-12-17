@@ -477,7 +477,7 @@ function MonitoringApp({ session, onLogout, onSwitch, initialPatient, theme, set
             {isAccountMenuOpen && <div role="menu" className="absolute right-0 top-full z-[100] mt-2 w-52 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
               <div className="border-b border-border px-3 py-2"><p className="truncate text-sm font-medium">{session.display_name}</p><p className="mt-1 text-xs text-muted-foreground">{staffRoles[session.roles[0]]}</p></div>
               {session.permissions.includes('administration:manage') && <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); setIsAdminPanelOpen(true); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">Staff</button>}
-              <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); setIsAiSettingsOpen(true); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">AI settings</button>
+              {session.permissions.includes('insights:use') && <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); setIsAiSettingsOpen(true); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">AI settings</button>}
               <button type="button" role="menuitem" onClick={() => { setIsAccountMenuOpen(false); onLogout(); }} className="mt-1 w-full rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground">Sign out</button>
             </div>}
           </div>
@@ -535,6 +535,7 @@ function MonitoringApp({ session, onLogout, onSwitch, initialPatient, theme, set
 
             {selectedPatient && <PatientDetail patient={selectedPatient} cohort={cohorts[selectedPatient.id]} simulationMinute={simulationMinute}
               canAcknowledge={session.permissions.includes('alerts:acknowledge')} canExport={session.permissions.includes('exports:create')}
+              canUseInsights={session.permissions.includes('insights:use')}
               onClose={() => setSelectedPatientId(null)} onAcknowledge={handleAcknowledge} onSnooze={handleSnooze}
               onExport={() => exportPatientCsv(selectedPatient, currentDeptMeta.name, simulationMinute)} />}
           </div>
