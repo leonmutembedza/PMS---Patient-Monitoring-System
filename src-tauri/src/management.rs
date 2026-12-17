@@ -88,9 +88,10 @@ fn visible(rows: Vec<Value>, role: &str) -> Vec<Value> {
                     }
                     !allowed.is_empty()
                 }
+                "scheduleEvent" if row["status"] == "Priority" => has("encounters"),
                 "appointment" | "availability" | "scheduleEvent" => has("appointments"),
                 "queue" => has("queue"),
-                "note" | "encounter" | "document" => has("encounters"),
+                "note" | "encounter" | "document" | "bedEvent" => has("encounters"),
                 "bed" => has("beds"),
                 "batch" => has("prescriptions"),
                 "movement" => has("inventory"),
@@ -246,6 +247,9 @@ mod tests {
         let desk = visible(rows.clone(), "RECEPTIONIST");
         assert_eq!(desk.len(), 1);
         assert!(desk[0].get("monitorId").is_none());
+        let history = vec![json!({"kind":"bedEvent"}),json!({"kind":"scheduleEvent","status":"Priority"})];
+        assert!(visible(history.clone(),"COORDINATOR").is_empty());
+        assert_eq!(visible(history,"DOCTOR").len(),2);
         let finance = visible(rows, "ACCOUNTANT");
         assert_eq!(finance.len(), 2);
         assert!(finance[0].get("phone").is_none());
