@@ -109,6 +109,19 @@ export function Operations(props:PageProps) {
     <Form title="Record an expense" fields={{category:['Inventory','Staff','Equipment','Facilities','Other'],description:'text',reference:'text',amountUsd:'text'}} onSave={d=>run('expenses.record',d)}/>
     <Table rows={records('expense').map(expenseRow)} columns={['at','category','description','amount','reference','actor']}/>
   </>;
+  if (page==='reports') {
+    const report=financialReport(rows);
+    return <>
+      <h3>{props.department} · all time · USD</h3>
+      <Table rows={[report.totals]} columns={Object.keys(report.totals)}/>
+      <p>Refunds reduce receipts on the refund date. Charges and credits change invoice balances only. Dates use UTC.</p>
+      <button type="button" onClick={async()=>{if(await run('reports.export',{})) download('finance',{department:props.department,...report});}}>Export summary (JSON)</button>
+      {Object.entries(report.breakdown).map(([label,entries])=><section key={label}>
+        <h3>{label}</h3>
+        <Table rows={entries} columns={['group','receipts','expenses','net']}/>
+      </section>)}
+    </>;
+  }
   return null;
 }
 
@@ -148,4 +161,30 @@ function download(name:string,data:Row) {
 
 function expenseRow(expense:Row) {
   return {...expense,amount:usd(expense.amount)};
+}
+
+export function financialReport(rows:Row[]) {
+  const events=rows.filter(r=>r.kind==='payment'||r.kind==='expense');
+  const balance=rows.filter(r=>r.kind==='invoice').reduce((n,i)=>n+i.total-i.paid,0);
+  function groupBy(key:(r:Row)=>string) {
+    const buckets=new Map<string,{receipts:number;expenses:number}>();
+    for(const row of events) {
+      const group=key(row);
+      const bucket=buckets.get(group)??{receipts:0,expenses:0};
+      if(row.kind==='payment') bucket.receipts+=row.amount;
+      else bucket.expenses+=row.amount;
+      buckets.set(group,bucket);
+    }
+    return [...buckets.entries()].sort(([a],[b])=>b.localeCompare(a)).map(([group,v])=>({
+      group,receipts:usd(v.receipts),expenses:usd(v.expenses),net:usd(v.receipts-v.expenses)
+    }));
+  }
+  return {
+    totals:{...(groupBy(()=>'All activity')[0] ?? {group:'All activity',receipts:usd(0),expenses:usd(0),net:usd(0)}),outstanding:usd(balance)},
+    breakdown:{
+      'Daily activity':groupBy(r=>r.at.slice(0,10)),
+      'Monthly activity':groupBy(r=>r.at.slice(0,7)),
+      'Services and expense categories':groupBy(r=>r.kind==='expense'?'Expense · '+r.category:'Service · '+r.service)
+    }
+  };
 }
