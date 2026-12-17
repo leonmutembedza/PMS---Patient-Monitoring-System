@@ -54,8 +54,17 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm ci
 
-      - name: Run tests
-        run: npm test
+      - name: Test workspace access and monitoring
+        run: npm run test:ui
+
+      - name: Test management dashboard, patient care and operations
+        run: npm run test:management
+
+      - name: Test signal processing
+        run: npm run test:dsp
+
+      - name: Test Rust backend and management rules
+        run: npm run test:rust
 
       - name: Build frontend
         run: npm run build
