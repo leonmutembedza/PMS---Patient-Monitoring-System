@@ -5,6 +5,7 @@ import { cycleAppearance, readAppearance, shouldCycleAppearance } from './src/se
 import { getHighRiskPatients, getPatientDepartment } from './src/services/highRiskPatients';
 import { buildPatientInsightInput } from './src/services/patientInsights';
 import { MarkdownMessage } from './src/components/MarkdownMessage';
+import { hasWorkspace, WorkspaceSelector } from './src/components/WorkspaceSelector';
 import type { PatientAlert, PatientCohortRecord, PatientSummary } from './src/types';
 
 let passed = 0;
@@ -164,4 +165,23 @@ test('AI chat renders Markdown headings, emphasis, lists, rules, and tables as f
   assert.doesNotMatch(markup, /##|\*\*/);
 });
 
-console.log(`\n=== RESULTS: ${passed} / 8 TESTS PASSED ===\n`);
+test('workspace selection shows both tiles and restricts monitoring and staff for reception', () => {
+  const session: import('./src/types').UserSession = {
+    session_id: 'demo', expires_at: 1, user_id: 'user', username: 'test', display_name: 'Reception',
+    roles: ['RECEPTIONIST'], departments: ['ED'], permissions: ['management:read'],
+  };
+  const markup = renderToStaticMarkup(createElement(WorkspaceSelector, {
+    session, appearance: 'Theme', onChoose() {}, onLogout() {}, onAdmin() {},
+  }));
+  assert.match(markup, /Patient Monitoring System/);
+  assert.match(markup, /Patient Management System/);
+  assert.match(markup, /Open management/);
+  assert.doesNotMatch(markup, /Open monitoring| Staff/);
+  assert.match(markup, /disabled=""/);
+  assert.match(markup, /Theme/);
+  assert.equal(hasWorkspace(session, 'monitoring'), false);
+  assert.equal(hasWorkspace({ ...session, departments: [] }, 'management'), false);
+  assert.equal(hasWorkspace({ ...session, permissions: ['monitoring:read'] }, 'monitoring'), true);
+});
+
+console.log(`\n=== RESULTS: ${passed} TESTS PASSED ===\n`);

@@ -1,4 +1,6 @@
-import { Pause, Play, RotateCcw, Wifi, Settings2, CheckCircle2 } from 'lucide-react';
+import { Pause, Play, RotateCcw, Wifi, Settings2, CheckCircle2, LayoutGrid } from 'lucide-react';
+import { WorkspaceSelector, hasWorkspace, type Workspace } from './components/WorkspaceSelector';
+import { ManagementApp } from './management/ManagementApp';
 import { formatSimulationTime } from './services/monitoringFormat';
 import { PatientSearch } from './components/PatientSearch';
 import { PatientDetail } from './components/PatientDetail';
@@ -65,14 +67,15 @@ function Brand() {
   return <div className="flex items-center gap-3"><img src="/pms-icon-128.png" alt="" width={40} height={40} className="h-10 w-10 shrink-0" /><strong className="text-xl">PMS</strong><span className="hidden text-sm text-muted-foreground sm:inline">Patient Monitor</span></div>;
 }
 
-function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: () => void }) {
+function MonitoringApp({ session, onLogout, onSwitch, initialPatient, theme, setTheme }: {
+  session: UserSession; onLogout: () => void; onSwitch: () => void; initialPatient?: string;
+  theme: Appearance; setTheme: (theme: Appearance) => void;
+}) {
   const [simulationState, setSimulationState] = useState<WardSimulationState | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [cohorts, setCohorts] = useState<Record<string, PatientCohortRecord>>({});
   const [filterSeverity, setFilterSeverity] = useState<FilterType>('ALL');
   const [query, setQuery] = useState('');
-
-  const [theme, setTheme] = useAppearance();
 
   const [activeDialog, setActiveDialog] = useState<string | null>(null);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
@@ -112,6 +115,12 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
       .then((state) => {
         if (!active) return;
         setSimulationState(state);
+        const linked = state.patients.find(patient => patient.id === initialPatient);
+        if (linked) {
+          setSelectedDepartment(getPatientDepartment(linked));
+          setWorkspace('department');
+          setSelectedPatientId(linked.id);
+        }
         // Pre-fetch all cohort trajectories for sparklines and timeline analysis
         state.patients.forEach((p) => {
           invoke<PatientCohortRecord | null>('get_patient_details', { patientId: p.id }).then((rec) => {
@@ -131,7 +140,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
       active = false;
       unlistenPromise.then((unlisten) => unlisten()).catch(console.error);
     };
-  }, [session.session_id]);
+  }, [session.session_id, initialPatient]);
 
   // Update frozen vs live patient order
   useEffect(() => {
@@ -437,6 +446,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
           <button type="button" aria-label="Find a patient" onClick={() => setActiveDialog('SEARCH_PATIENT')} className="flex items-center rounded-lg border border-input bg-background px-3 py-2 text-left text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground sm:w-64">
             <Search className="h-4 w-4 shrink-0" /><span className="ml-2 hidden flex-1 text-xs sm:block">Find patient or bed…</span><kbd className="ml-3 hidden rounded border border-border bg-surface-subtle px-1.5 py-0.5 text-xs sm:block">Ctrl K</kbd>
           </button>
+          <button type="button" aria-label="Switch workspace" title="Switch workspace" onClick={onSwitch} className="flex items-center gap-2 rounded-lg p-2.5 text-muted-foreground hover:bg-accent hover:text-foreground"><LayoutGrid size={18}/><span className="hidden lg:inline">Switch workspace</span></button>
           <AppearanceButton theme={theme} setTheme={setTheme}/>
           <button type="button" aria-label="Alert acknowledgement log" onClick={() => setActiveDialog('AUDIT_LOG')} className="hidden rounded-lg p-2.5 text-muted-foreground hover:bg-accent hover:text-foreground md:block"><FileClock size={18}/></button>
           <div className="relative" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsNotificationsOpen(false); }}>
@@ -590,7 +600,7 @@ function MonitoringApp({ session, onLogout }: { session: UserSession; onLogout: 
         departmentStats={departmentCounts[selectedDepartment]}
         auditTrail={auditTrail}
       />
-      {isAdminPanelOpen && <AdminPanel currentUserId={session.user_id} onClose={() => setIsAdminPanelOpen(false)} />}
+      {isAdminPanelOpen && <AdminPanel currentUserId={session.user_id} onClose={() => setIsAdminPanelOpen(false)} appearance={<AppearanceButton theme={theme} setTheme={setTheme}/>}/>}
       {isAiSettingsOpen && <AiSettingsDialog onClose={() => setIsAiSettingsOpen(false)} />}
     </div>
   );
@@ -672,20 +682,59 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: UserSessio
   </div>;
 }
 
+function SignedIn({ session, onLogout }: { session: UserSession; onLogout: () => void }) {
+  const [theme, setTheme] = useAppearance();
+  const [workspace, choose] = useState<Workspace>();
+  const [patient, setPatient] = useState<string>();
+  const [admin, setAdmin] = useState(false);
+  const appearance = <AppearanceButton theme={theme} setTheme={setTheme}/>;
+  const onSwitch = () => { setPatient(undefined); choose(undefined); };
+  const onAdmin = () => setAdmin(true);
+  const openMonitor = hasWorkspace(session, 'monitoring') ? (id: string) => {
+    setPatient(id);
+    choose('monitoring');
+  } : undefined;
+
+  if (workspace === 'monitoring' && openMonitor) {
+    return <MonitoringApp session={session} theme={theme} setTheme={setTheme} onLogout={onLogout} onSwitch={onSwitch} initialPatient={patient}/>;
+  }
+  return <>
+    <div inert={admin}>
+      {workspace === 'management' && hasWorkspace(session, workspace)
+        ? <ManagementApp session={session} appearance={appearance} onLogout={onLogout} onSwitch={onSwitch} onAdmin={onAdmin} openMonitor={openMonitor}/>
+        : <WorkspaceSelector session={session} appearance={appearance} onChoose={choose} onLogout={onLogout} onAdmin={onAdmin}/>}
+    </div>
+    {admin && session.permissions.includes('administration:manage') &&
+      <AdminPanel currentUserId={session.user_id} appearance={appearance} onClose={() => setAdmin(false)}/>}
+  </>;
+}
+
 export function App() {
   const [session, setSession] = useState<UserSession | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
 
   useEffect(() => {
+    let active = true;
     invoke<UserSession | null>('get_current_user')
-      .then(setSession)
-      .catch(() => setSession(null))
-      .finally(() => setCheckingSession(false));
+      .then(current => { if (active) setSession(current); })
+      .catch(console.error)
+      .finally(() => { if (active) setCheckingSession(false); });
+    return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    const timer = window.setTimeout(() => setSession(null), Math.max(0, session.expires_at * 1000 - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [session]);
 
   if (checkingSession) return <div className="min-h-screen bg-surface-0" />;
   if (!session) return <AuthScreen onAuthenticated={setSession} />;
-  return <MonitoringApp session={session} onLogout={() => { invoke('logout').catch(console.error); setSession(null); }} />;
+  return <SignedIn key={session.session_id} session={session} onLogout={() => {
+    setSession(null);
+    setCheckingSession(true);
+    invoke('logout').catch(console.error).finally(() => setCheckingSession(false));
+  }}/>;
 }
 
 export default App;

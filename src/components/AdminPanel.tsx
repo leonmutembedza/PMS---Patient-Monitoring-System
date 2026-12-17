@@ -12,9 +12,9 @@ export const staffRoles: Record<string, string> = {
 
 const roleOptions = Object.entries(staffRoles).map(([role, name]) => <option key={role} value={role}>{name}</option>);
 
-interface AdminPanelProps { currentUserId: string; onClose: () => void; }
+interface AdminPanelProps { currentUserId: string; onClose: () => void; appearance: React.ReactNode; }
 
-export function AdminPanel({ currentUserId, onClose }: AdminPanelProps) {
+export function AdminPanel({ currentUserId, onClose, appearance }: AdminPanelProps) {
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [showAudit, setShowAudit] = useState(false);
@@ -99,8 +99,8 @@ export function AdminPanel({ currentUserId, onClose }: AdminPanelProps) {
 
   return <div className="fixed inset-0 z-[1300] overflow-y-auto bg-background text-foreground">
     <header className="flex h-16 items-center justify-between border-b border-border bg-card px-5">
-      <button onClick={onClose} className="flex items-center gap-3 text-sm font-medium"><ArrowLeft className="h-4 w-4"/>PMS / Patient monitoring</button>
-      <button onClick={() => document.documentElement.classList.toggle('dark')} aria-label="Toggle theme" className="rounded-md border border-border px-3 py-2 text-sm">Appearance</button>
+      <button onClick={onClose} className="flex items-center gap-3 text-sm font-medium"><ArrowLeft className="h-4 w-4"/>Back to PMS</button>
+      {appearance}
     </header>
     <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8">
       <p className="text-xs text-muted-foreground">Administration / Staff</p>
