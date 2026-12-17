@@ -1,0 +1,278 @@
+//! Single-workstation synthetic management records. Never feed rows to AI or simulation.
+mod care;
+mod operations;
+
+use crate::{auth::AuthStore, engine::SimulationManager};
+use rusqlite::{Connection, TransactionBehavior, params};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use tauri::{Manager, State};
+use uuid::Uuid;
+
+#[derive(Default)]
+struct Context {
+    actor: String,
+    department: String,
+    role: String,
+    id: String,
+    now: String,
+    monitor_ids: Vec<String>,
+}
+
+fn required(data: &Value, key: &str) -> Result<String, String> {
+    data[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .ok_or_else(|| format!("Enter a value for {key}"))
+}
+
+fn find_mut<'a>(rows: &'a mut [Value], kind: &str, id: &str) -> Result<&'a mut Value, String> {
+    rows.iter_mut()
+        .find(|r| r["kind"] == kind && r["id"] == id)
+        .ok_or_else(|| format!("No matching {kind} in this department"))
+}
+
+fn pages(role: &str) -> &'static [&'static str] {
+    match role {
+        "ADMIN" => &[
+            "patients",
+            "appointments",
+            "queue",
+            "encounters",
+            "beds",
+            "prescriptions",
+            "laboratory",
+            "inventory",
+            "equipment",
+            "billing",
+            "expenses",
+            "reports",
+            "staff",
+            "history",
+        ],
+        "CLINICIAN" | "NURSE" | "DOCTOR" => &[
+            "patients",
+            "appointments",
+            "queue",
+            "encounters",
+            "beds",
+            "prescriptions",
+            "laboratory",
+            "equipment",
+        ],
+        "RECEPTIONIST" => &["patients", "appointments", "queue"],
+        "COORDINATOR" => &["patients", "appointments", "queue", "beds", "equipment"],
+        "LAB_TECH" => &["laboratory"],
+        "PHARMACIST" => &["inventory", "prescriptions"],
+        "ACCOUNTANT" => &["billing", "expenses", "reports"],
+        _ => &[],
+    }
+}
+
+fn visible(rows: Vec<Value>, role: &str) -> Vec<Value> {
+    let allowed = pages(role);
+    let has = |p| allowed.contains(&p);
+    rows.into_iter()
+        .filter_map(|mut row| {
+            let show = match row["kind"].as_str()? {
+                "patient" => {
+                    if !has("encounters") {
+                        row.as_object_mut()?.remove("monitorId");
+                    }
+                    if !has("patients") {
+                        row.as_object_mut()?.retain(|k, _| {
+                            matches!(k.as_str(), "kind" | "id" | "mrn" | "name" | "status")
+                        });
+                    }
+                    !allowed.is_empty()
+                }
+                "appointment" | "availability" | "scheduleEvent" => has("appointments"),
+                "queue" => has("queue"),
+                "note" | "encounter" | "document" => has("encounters"),
+                "bed" => has("beds"),
+                "batch" => has("prescriptions"),
+                "movement" => has("inventory"),
+                "prescription" | "dispense" | "administration" => has("prescriptions"),
+                "lab" | "result" => has("laboratory"),
+                "asset" | "loan" | "assetreturn" => has("equipment"),
+                "service" | "invoice" | "payment" | "claim" => has("billing"),
+                "expense" | "export" => has("reports"),
+                "shift" | "attendance" => has("staff"),
+                _ => false,
+            };
+            show.then_some(row)
+        })
+        .collect()
+}
+
+fn storage(err: rusqlite::Error) -> String {
+    format!("Management database error: {err}")
+}
+
+fn demo(department: &str) -> Vec<Value> {
+    (1..=3).flat_map(|i| [
+        json!({"kind":"patient","id":format!("{department}-demo-{i}"),"name":format!("Demo patient {i:02}"),"mrn":format!("DEMO-{department}-{i:03}"),"dob":format!("198{i}-04-10"),"status":"Active"}),
+        json!({"kind":"bed","id":format!("{department}-bed-{i}"),"ward":department,"name":format!("{department}-{i:02}"),"status":"Available"})
+    ]).collect()
+}
+
+// ponytail: one versioned snapshot per department keeps demo edits atomic.
+// Replace with indexed repositories before sharing a large census between workstations.
+fn execute(
+    db: &mut Connection,
+    ctx: &mut Context,
+    action: &str,
+    data: &Value,
+    version: i64,
+) -> Result<Value, String> {
+    let allowed = pages(&ctx.role);
+    let page = action.split('.').next().unwrap_or("");
+    if allowed.is_empty() || (action != "load" && !allowed.contains(&page)) {
+        return Err("Workspace action denied".into());
+    }
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS census(dept TEXT PRIMARY KEY, version INTEGER NOT NULL, records TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS activity(dept TEXT, actor TEXT, action TEXT, occurred TEXT, version INTEGER);").map_err(storage)?;
+    let dept = &ctx.department;
+    ctx.now = tx
+        .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| {
+            r.get(0)
+        })
+        .map_err(storage)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO census VALUES(?1,0,?2)",
+        params![dept, json!(demo(dept)).to_string()],
+    )
+    .map_err(storage)?;
+    let (mut current, raw): (i64, String) = tx
+        .query_row(
+            "SELECT version, records FROM census WHERE dept=?1",
+            [dept],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(storage)?;
+    let mut rows: Vec<Value> = serde_json::from_str(&raw)
+        .map_err(|_| "Unreadable department snapshot. Restore from backup.")?;
+    if action != "load" {
+        if current != version {
+            return Err("Records changed. Refresh before retrying.".into());
+        }
+        if !data.is_object() || data.to_string().len() > 65536 {
+            return Err("Invalid record or record too large".into());
+        }
+        match page {
+            "patients" | "appointments" | "queue" | "encounters" | "beds" => {
+                care::apply(&mut rows, ctx, action, data)?
+            }
+            "inventory" | "prescriptions" | "laboratory" | "equipment" | "expenses" | "billing"
+            | "reports" => operations::apply(&mut rows, ctx, action, data)?,
+            _ => return Err("Unknown management action".into()),
+        }
+        current += 1;
+        tx.execute(
+            "UPDATE census SET version=?1,records=?2 WHERE dept=?3",
+            params![current, json!(rows).to_string(), dept],
+        )
+        .map_err(storage)?;
+    }
+    tx.execute(
+        "INSERT INTO activity VALUES(?1,?2,?3,?4,?5)",
+        params![dept, ctx.actor, action, ctx.now, current],
+    )
+    .map_err(storage)?;
+    tx.commit().map_err(storage)?;
+    Ok(json!({"rows":visible(rows,&ctx.role),"pages":allowed,"version":current,"role":ctx.role}))
+}
+
+#[tauri::command]
+pub fn management_command(
+    app: tauri::AppHandle,
+    auth: State<'_, Arc<Mutex<AuthStore>>>,
+    sim: State<'_, Arc<SimulationManager>>,
+    department: String,
+    action: String,
+    data: Value,
+    version: i64,
+) -> Result<Value, String> {
+    let store = auth.lock().map_err(|_| "Session unavailable")?;
+    let session = store.current_session().ok_or("Please sign in again")?;
+    if !store.has_permission("management", "read") || !session.departments.contains(&department) {
+        let _ = store.record_security_event("AUTHORIZATION_DENIED", "management", "access");
+        return Err("Department access denied".into());
+    }
+    let role = session.roles.first().ok_or("Role required")?.clone();
+    let mut monitors = serde_json::Map::new();
+    if pages(&role).contains(&"encounters") && store.has_permission("patients", "read") {
+        for p in sim
+            .get_ward_state()
+            .patients
+            .into_iter()
+            .filter(|p| p.department == department)
+        {
+            monitors.insert(p.id, json!(format!("{} · {}", p.bed, p.name)));
+        }
+    }
+    let mut ctx = Context {
+        actor: session.user_id,
+        department,
+        role,
+        monitor_ids: monitors.keys().cloned().collect(),
+        id: Uuid::new_v4().to_string(),
+        ..Default::default()
+    };
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "Data folder unavailable")?
+        .join("pms-management-demo.sqlite3");
+    let mut db = Connection::open(path).map_err(storage)?;
+    let mut response = execute(&mut db, &mut ctx, &action, &data, version)?;
+    response["monitorPatients"] = Value::Object(monitors);
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn least_privilege() {
+        let patient = json!({"id":"p","kind":"patient","name":"Demo","monitorId":"m","phone":"1"});
+        let rows = vec![patient, json!({"kind":"note"}), json!({"kind":"invoice"})];
+        assert!(visible(rows.clone(), "UNKNOWN").is_empty());
+        let desk = visible(rows.clone(), "RECEPTIONIST");
+        assert_eq!(desk.len(), 1);
+        assert!(desk[0].get("monitorId").is_none());
+        let finance = visible(rows, "ACCOUNTANT");
+        assert_eq!(finance.len(), 2);
+        assert!(finance[0].get("phone").is_none());
+    }
+    #[test]
+    fn versioned_writes_and_department_isolation() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let mut ctx = Context {
+            department: "ED".into(),
+            role: "RECEPTIONIST".into(),
+            id: "p".into(),
+            ..Default::default()
+        };
+        let add = json!({"name":"Synthetic","dob":"2001-01-01"});
+        assert!(execute(&mut db, &mut ctx, "billing.new", &add, 0).is_err());
+        let saved = execute(&mut db, &mut ctx, "patients.register", &add, 0).unwrap();
+        assert_eq!(saved["version"], 1);
+        assert!(execute(&mut db, &mut ctx, "patients.register", &add, 0).is_err());
+        ctx.department = "ICU".into();
+        assert_eq!(
+            execute(&mut db, &mut ctx, "load", &json!({}), 0).unwrap()["version"],
+            0
+        );
+        ctx.department = "ED".into();
+        assert_eq!(
+            execute(&mut db, &mut ctx, "load", &json!({}), 0).unwrap()["rows"],
+            saved["rows"]
+        );
+    }
+}
