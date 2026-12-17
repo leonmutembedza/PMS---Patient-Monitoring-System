@@ -126,6 +126,45 @@ pub(super) fn apply(rows: &mut Vec<Value>, ctx: &Context, action: &str, data: &V
             lab["status"]=event["stage"].clone();
             event
         }
+        "equipment.register" => {
+            let serial=required(data,"serial")?;
+            if rows.iter().any(|r| r["kind"]=="asset" && r["serial"]==serial) { return Err("Duplicate serial".into()); }
+            json!({"kind":"asset","name":required(data,"name")?,"serial":serial,
+                "condition":required(data,"condition")?,"maintenance":date(data,"maintenance")?,"status":"Available"})
+        }
+        "equipment.lend" => {
+            let patient=required(data,"patientId")?;
+            find_mut(rows,"patient",&patient)?;
+            let due=date(data,"due")?;
+            let asset=find_mut(rows,"asset",&required(data,"assetId")?)?;
+            if asset["status"]!="Available" || due.as_str()<today(ctx) || due.as_str()>=asset["maintenance"].as_str().unwrap_or("") {
+                return Err("Select an available asset and return date before maintenance".into());
+            }
+            asset["status"]=json!("On loan");
+            json!({"kind":"loan","assetId":asset["id"],"serial":asset["serial"],"patientId":patient,"due":due})
+        }
+        "equipment.return" => {
+            let loan=find_mut(rows,"loan",&required(data,"id")?)?.clone();
+            if !loan["returned"].is_null() { return Err("Asset already returned".into()); }
+            let condition=required(data,"condition")?;
+            let status=required(data,"status")?;
+            if status!="Available" && status!="Maintenance" { return Err("Invalid asset status".into()); }
+            let asset=find_mut(rows,"asset",&required(&loan,"assetId")?)?;
+            asset["condition"]=json!(condition);
+            asset["status"]=json!(status);
+            find_mut(rows,"loan",&required(data,"id")?)?["returned"]=json!(ctx.now);
+            json!({"kind":"assetreturn","serial":loan["serial"],"condition":condition,"status":status,"loanId":loan["id"]})
+        }
+        "equipment.service" => {
+            let next=date(data,"maintenance")?;
+            let condition=required(data,"condition")?;
+            let asset=find_mut(rows,"asset",&required(data,"assetId")?)?;
+            if asset["status"]=="On loan" || next.as_str()<=today(ctx) { return Err("Return the device and select a future service date".into()); }
+            asset["status"]=json!("Available");
+            asset["maintenance"]=json!(next);
+            asset["condition"]=json!(condition);
+            json!({"kind":"assetreturn","serial":asset["serial"],"condition":condition,"status":"Serviced"})
+        }
         _ => return Err("Unsupported operation".into()),
     };
     entry["id"] = json!(ctx.id);
@@ -213,4 +252,18 @@ fn results_require_units_and_reverification_after_amendment() {
     apply(&mut rows,&demo(),"laboratory.result",&data).unwrap();
     assert_eq!(rows[2]["value"],"demo");
     assert_eq!(rows[0]["status"],"Reported");
+}
+
+#[test]
+fn loan_cannot_overlap_or_cross_maintenance() {
+    let mut rows=vec![json!({"kind":"asset","id":"a","maintenance":"2026-03-01","status":"Available"}),json!({"kind":"patient","id":"p"})];
+    let mut data=json!({"patientId":"p","assetId":"a","due":"2026-03-01"});
+    assert!(apply(&mut rows,&demo(),"equipment.lend",&data).is_err());
+    data["due"]=json!("2026-01-02");
+    apply(&mut rows,&demo(),"equipment.lend",&data).unwrap();
+    assert!(apply(&mut rows,&demo(),"equipment.lend",&data).is_err());
+    let ret=json!({"id":"new","condition":"Demo","status":"Maintenance"});
+    apply(&mut rows,&demo(),"equipment.return",&ret).unwrap();
+    assert!(apply(&mut rows,&demo(),"equipment.return",&ret).is_err());
+    assert_eq!(rows[0]["status"],"Maintenance");
 }

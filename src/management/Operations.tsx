@@ -57,6 +57,28 @@ export function Operations(props:PageProps) {
       <Table rows={records('result').map(l=>({...l,test:l.labId.slice(0,8)}))} columns={['test','patient','name','stage','value','units','reference','source','amendment','at','actor']}/>
     </>;
   }
+  if (page==='equipment') {
+    const assets=records('asset');
+    const loans=records('loan');
+    const available=assets.filter(r=>r.status==='Available');
+    const borrowed=loans.filter(r=>!r.returned);
+    const onsite=assets.filter(r=>r.status!=='On loan');
+    return <>
+      <div className="mg-grid">
+        <Form title="Register equipment" fields={{name:'text',serial:'text',condition:'text',maintenance:'date'}} onSave={d=>run('equipment.register',d)}/>
+        {available.length>0 && <Form title="Lend device" fields={{assetId:options(available,device),patientId:patients,due:'date'}} onSave={d=>run('equipment.lend',d)}/>}
+        {borrowed.length>0 && <Form title="Return device" fields={{id:options(borrowed,l=>l.serial+' · '+l.patient),condition:'text',status:['Available','Maintenance']}} onSave={d=>run('equipment.return',d)}/>}
+        {onsite.length>0 && <Form title="Record service and next maintenance" fields={{assetId:options(onsite,device),condition:'text',maintenance:'date'}} onSave={d=>run('equipment.service',d)}/>}
+      </div>
+      <h3>Asset register</h3>
+      <Table rows={assets} columns={['name','serial','condition','maintenance','status']}/>
+      <h3>Loan history</h3>
+      <Table rows={loans.map(l=>({...l,status:l.returned?'Returned':l.due<new Date().toISOString().slice(0,10)?'Overdue':'On loan'}))}
+        columns={['serial','patient','at','due','returned','status','actor']}/>
+      <h3>Condition on return and service history</h3>
+      <Table rows={records('assetreturn')} columns={['serial','condition','status','at','actor']}/>
+    </>;
+  }
   return null;
 }
 
@@ -76,4 +98,8 @@ function verifyResult({rows,run}:PageProps,lab:Row) {
   return <button type="button" onClick={()=>void run('laboratory.verify',{id:lab.id})}>
     Verify {result.value} {result.units}
   </button>;
+}
+
+function device(asset:Row) {
+  return asset.name+' · '+asset.serial;
 }
