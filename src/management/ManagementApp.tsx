@@ -5,7 +5,7 @@ import type { UserSession } from '../types';
 import { DEPARTMENTS } from '../components/Sidebar';
 import { Care } from './Care';
 import { Operations } from './Operations';
-import { Table, type PageProps, type Row } from './shared';
+import { Form, Table, type PageProps, type Row } from './shared';
 import { overview } from './dashboard';
 import './management.css';
 
@@ -36,6 +36,7 @@ const menu: Record<string,[string,LucideIcon,string]> = {
   history: ['Activity',History,'Administration'],
 };
 interface Snapshot {
+  staff: Row[];
   rows: Row[];
   version: number;
   role: string;
@@ -81,6 +82,20 @@ function Dashboard({rows,pages,go}:{rows:Row[];pages:string[];go:Navigate}) {
             outstanding:key==='billing' ? ((r.total-r.paid)/100).toFixed(2):''}))}/>
         </section>)}
     </div>
+  </>;
+}
+
+function Staff({staff,rows,run}:PageProps & {staff:Row[]}) {
+  const people=Object.fromEntries(staff.filter(u=>u.status==='ACTIVE').map(u=>[u.user_id,u.display_name+' · '+u.username]));
+  const local=(value:string)=>value && new Date(value).toLocaleString();
+  return <>
+    <Table rows={staff.map(u=>({...u, name:u.display_name,role:u.roles.join(', ')}))} columns={['name','username','role','status']}/>
+    <Form title="Schedule shift · local time" fields={{staffId:people,start:'datetime-local',end:'datetime-local'}}
+      onSave={d=>run('staff.schedule',{...d,start:new Date(d.start).toISOString(),end:new Date(d.end).toISOString()})}/>
+    <h3>Attendance</h3>
+    <Table rows={rows.filter(r=>r.kind==='shift').map(r=>({...r,start:local(r.start),end:local(r.end),arrival:local(r.arrival),departure:local(r.departure)}))}
+      columns={['name','start','end','status','arrival','departure']} actions={r=>r.status==='Complete'?null:
+        <button onClick={()=>run(r.status==='Scheduled'?'staff.arrive':'staff.leave',{id:r.id})}>{r.status==='Scheduled'?'Clock in':'Clock out'}</button>}/>
   </>;
 }
 
@@ -169,6 +184,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       {(error || !dept) && <div role="alert">{error || 'No department assigned. Contact your administrator.'}</div>}
       {snapshot && props && links.includes(page) && <div key={dept+page+patientId}>
         {page==='dashboard' ? <Dashboard {...snapshot} go={go}/> :
+          page==='staff' ? <Staff {...props} staff={snapshot.staff}/> :
           ['patients','appointments','queue','encounters','beds'].includes(page) ? <Care {...props}/> :
           <Operations {...props}/>}
       </div>}

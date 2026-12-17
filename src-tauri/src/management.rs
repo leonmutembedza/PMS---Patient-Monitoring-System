@@ -17,6 +17,7 @@ struct Context {
     id: String,
     now: String,
     monitor_ids: Vec<String>,
+    staff: Vec<crate::auth::UserSummary>,
 }
 
 fn required(data: &Value, key: &str) -> Result<String, String> {
@@ -121,6 +122,64 @@ fn demo(department: &str) -> Vec<Value> {
 
 // ponytail: one versioned snapshot per department keeps demo edits atomic.
 // Replace with indexed repositories before sharing a large census between workstations.
+fn shift(
+    rows: &mut Vec<Value>,
+    ctx: &Context,
+    action: &str,
+    data: &Value,
+    db: &Connection,
+) -> Result<(), String> {
+    if action == "staff.schedule" {
+        let id = required(data, "staffId")?;
+        let user = ctx
+            .staff
+            .iter()
+            .find(|u| {
+                u.user_id == id && u.status == "ACTIVE" && u.departments.contains(&ctx.department)
+            })
+            .ok_or("Choose active staff in this department")?;
+        let start = required(data, "start")?;
+        let end = required(data, "end")?;
+        for date in [&start, &end] {
+            let valid: bool = db
+                .query_row(
+                    "SELECT strftime('%Y-%m-%dT%H:%M:00.000Z',?1,'+0 days') IS ?1",
+                    [date],
+                    |r| r.get(0),
+                )
+                .map_err(storage)?;
+            if !valid {
+                return Err("Invalid shift date".into());
+            }
+        }
+        if start >= end
+            || rows.iter().any(|r| {
+                r["kind"] == "shift"
+                    && r["staffId"] == id
+                    && r["start"].as_str().is_some_and(|s| s < end.as_str())
+                    && r["end"].as_str().is_some_and(|e| e > start.as_str())
+            })
+        {
+            return Err("Invalid or overlapping shift".into());
+        }
+        rows.push(json!({"kind":"shift","id":ctx.id,"staffId":id,"name":user.display_name,"start":start,"end":end,"status":"Scheduled"}));
+    } else {
+        let row = find_mut(rows, "shift", &required(data, "id")?)?;
+        match (action, row["status"].as_str()) {
+            ("staff.arrive", Some("Scheduled")) => {
+                row["status"] = json!("Present");
+                row["arrival"] = json!(ctx.now);
+            }
+            ("staff.leave", Some("Present")) => {
+                row["status"] = json!("Complete");
+                row["departure"] = json!(ctx.now);
+            }
+            _ => return Err("Invalid attendance transition".into()),
+        }
+    }
+    Ok(())
+}
+
 fn execute(
     db: &mut Connection,
     ctx: &mut Context,
@@ -166,6 +225,7 @@ fn execute(
             return Err("Invalid record or record too large".into());
         }
         match page {
+            "staff" => shift(&mut rows, ctx, action, data, &tx)?,
             "patients" | "appointments" | "queue" | "encounters" | "beds" => {
                 care::apply(&mut rows, ctx, action, data)?
             }
@@ -218,6 +278,16 @@ pub fn management_command(
         }
     }
     let mut ctx = Context {
+        staff: if role == "ADMIN" {
+            store
+                .list_users()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|u| u.departments.contains(&department))
+                .collect()
+        } else {
+            vec![]
+        },
         actor: session.user_id,
         department,
         role,
@@ -233,12 +303,40 @@ pub fn management_command(
     let mut db = Connection::open(path).map_err(storage)?;
     let mut response = execute(&mut db, &mut ctx, &action, &data, version)?;
     response["monitorPatients"] = Value::Object(monitors);
+    response["staff"] = json!(ctx.staff);
     Ok(response)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shifts_require_active_staff_and_ordered_attendance() {
+        let db = Connection::open_in_memory().unwrap();
+        let mut ctx = Context {
+            department: "ED".into(),
+            id: "s".into(),
+            ..Default::default()
+        };
+        let mut rows = vec![];
+        let data = json!({"staffId":"u","start":"2026-12-01T10:00:00.000Z","end":"2026-12-01T14:00:00.000Z"});
+        assert!(shift(&mut rows, &ctx, "staff.schedule", &data, &db).is_err());
+        ctx.staff.push(crate::auth::UserSummary {
+            user_id: "u".into(),
+            username: "user".into(),
+            display_name: "Demo".into(),
+            status: "ACTIVE".into(),
+            roles: vec![],
+            departments: vec!["ED".into()],
+        });
+        shift(&mut rows, &ctx, "staff.schedule", &data, &db).unwrap();
+        assert!(shift(&mut rows, &ctx, "staff.schedule", &data, &db).is_err());
+        let id = json!({"id":"s"});
+        assert!(shift(&mut rows, &ctx, "staff.leave", &id, &db).is_err());
+        shift(&mut rows, &ctx, "staff.arrive", &id, &db).unwrap();
+        shift(&mut rows, &ctx, "staff.leave", &id, &db).unwrap();
+        assert_eq!(rows[0]["status"], "Complete");
+    }
     #[test]
     fn least_privilege() {
         let patient = json!({"id":"p","kind":"patient","name":"Demo","monitorId":"m","phone":"1"});
@@ -247,9 +345,12 @@ mod tests {
         let desk = visible(rows.clone(), "RECEPTIONIST");
         assert_eq!(desk.len(), 1);
         assert!(desk[0].get("monitorId").is_none());
-        let history = vec![json!({"kind":"bedEvent"}),json!({"kind":"scheduleEvent","status":"Priority"})];
-        assert!(visible(history.clone(),"COORDINATOR").is_empty());
-        assert_eq!(visible(history,"DOCTOR").len(),2);
+        let history = vec![
+            json!({"kind":"bedEvent"}),
+            json!({"kind":"scheduleEvent","status":"Priority"}),
+        ];
+        assert!(visible(history.clone(), "COORDINATOR").is_empty());
+        assert_eq!(visible(history, "DOCTOR").len(), 2);
         let finance = visible(rows, "ACCOUNTANT");
         assert_eq!(finance.len(), 2);
         assert!(finance[0].get("phone").is_none());
