@@ -7,7 +7,7 @@ import { DEPARTMENTS } from '../components/Sidebar';
 import { Care } from './Care';
 import { Operations } from './Operations';
 import { Form, Table, type PageProps, type Row } from './shared';
-import { overview } from './dashboard';
+import { overview, pendingCounts } from './dashboard';
 import './management.css';
 
 interface Props {
@@ -52,8 +52,7 @@ interface Snapshot {
 }
 type Navigate = (page:string, patientId?:string) => void;
 
-function Dashboard({rows,pages,go}:{rows:Row[];pages:string[];go:Navigate}) {
-  const stats = overview(rows);
+function Dashboard({rows,pages,go,stats}:{rows:Row[];pages:string[];go:Navigate;stats:ReturnType<typeof overview>}) {
   const metrics = {
     patients:'Active patients', appointments:'Visits today', queue:'Waiting or called',
     encounters:'Active encounters', beds:'Available beds', laboratory:'Pending tests',
@@ -154,6 +153,8 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
     main.current?.focus();
   };
   const links=Object.keys(menu).filter(k=>k==='dashboard'||snapshot?.pages.includes(k));
+  const stats=overview(snapshot?.rows ?? []);
+  const pending=pendingCounts(stats);
   const props:PageProps|undefined=snapshot && {...snapshot,page,run,department:dept,patientId,
     openMonitor:openMonitor ? id=>{if(canLeave()) openMonitor(id);} : undefined};
   const results=query.trim() ? snapshot?.rows.filter(r=>r.kind==='patient' &&
@@ -184,21 +185,27 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       </button>
       {[...new Set(links.map(key=>menu[key][2]))].map(group=>{
         const SectionIcon=sections[group];
+        const children=links.filter(key=>menu[key][2]===group);
+        const count=children.reduce((sum,key)=>sum+(pending[key]??0),0);
+        const label=count ? group+' · '+count+' pending' : group;
         const expanded=!compact && openGroup===group;
         const id='mg-group-'+group.replace(/ /g,'-');
         return <div key={group}>
-          <button className="mg-group" aria-expanded={expanded} aria-controls={id} title={group}
-            aria-label={group} data-current={menu[page][2]===group}
+          <button className="mg-group" aria-expanded={expanded} aria-controls={id} title={label}
+            aria-label={label} data-current={menu[page][2]===group}
             onClick={()=>{setCompact(false);setOpenGroup(expanded ? null : group);}}>
             <SectionIcon size={18} aria-hidden="true"/>
-            <span>{group}</span><ChevronDown size={15} aria-hidden="true"/>
+            <span>{group}</span>
+            {count>0 && <b className="mg-badge" aria-hidden="true">{count}</b>}
+            <ChevronDown size={15} aria-hidden="true"/>
           </button>
           <div id={id} className="mg-section" inert={!expanded}>
             <div>
-            {links.filter(key=>menu[key][2]===group).map(key=>{
+            {children.map(key=>{
               const [title,Icon]=menu[key];
               return <button key={key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}>
-                <Icon size={16}/>{title}
+                <Icon size={16}/><span>{title}</span>
+                {pending[key]>0 && <b className="mg-badge" aria-label={pending[key]+' pending'}>{pending[key]}</b>}
               </button>;
             })}
             </div>
@@ -215,7 +222,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       <p className="mg-disclaimer">Synthetic demo only · Use fictional data. Monitoring alerts are not displayed here.</p>
       {(error || !dept) && <div role="alert">{error || 'No department assigned. Contact your administrator.'}</div>}
       {snapshot && props && links.includes(page) && <div key={dept+page+patientId}>
-        {page==='dashboard' ? <Dashboard {...snapshot} go={go}/> :
+        {page==='dashboard' ? <Dashboard {...snapshot} stats={stats} go={go}/> :
           page==='history' ? <>
             <h2>Department recovery</h2>
             <p>The last five checkpoints are stored on this device. Restoring also saves the current version. Activity history stays intact.</p>

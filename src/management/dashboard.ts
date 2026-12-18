@@ -1,5 +1,17 @@
 import type { Row } from './shared';
 
+export function pendingCounts(stats:ReturnType<typeof overview>, now = new Date()):Record<string,number> {
+  const today=now.toISOString().slice(0,10);
+  return {
+    queue:stats.queue.length,
+    laboratory:stats.laboratory.length,
+    prescriptions:stats.prescriptions.length,
+    inventory:stats.inventory.length,
+    equipment:stats.equipment.filter(loan=>loan.due<today).length,
+    billing:stats.billing.length,
+  };
+}
+
 export function overview(rows:Row[], now = new Date()) {
   const today = now.toDateString();
   const of = (kind:string) => rows.filter(r => r.kind === kind);

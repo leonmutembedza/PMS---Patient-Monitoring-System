@@ -38,6 +38,13 @@
 .mg-toggle span { text-transform:uppercase; font-weight:600; font-size:11px; }
 .mg-group span { flex:1; text-align:left; white-space:nowrap; }
 .mg-group[data-current=true] { color:var(--sidebar-primary); }
+.management nav button.mg-group { position:relative; gap:7px; }
+.mg-badge { margin-left:auto; background:var(--critical); color:var(--critical-foreground);
+  border-radius:20px; min-width:20px; line-height:20px; padding:0 5px; font-size:12px; font-variant-numeric:tabular-nums; }
+.management[data-compact=true] .mg-group .mg-badge {
+  position:absolute; top:7px; right:8px; width:8px; min-width:0; height:8px; padding:0;
+  overflow:hidden; font-size:0; box-shadow:0 0 0 2px var(--sidebar);
+}
 .management nav svg { flex-shrink:0; }
 .management[data-compact=true] nav :is(.mg-toggle,.mg-group) { justify-content:center; padding-inline:0; min-width:42px; }
 .management[data-compact=true] .mg-group :is(span,svg:last-child) { display:none; }

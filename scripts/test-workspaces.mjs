@@ -26,6 +26,7 @@ async function smoke() {
         version:0,role:'ADMIN',monitorPatients:{},activity:[],checkpoints:[],staff:[],
         pages:['patients','appointments','queue','encounters','beds','prescriptions','laboratory','inventory','equipment','billing','expenses','reports','staff','history'],
         rows:[{id:'p',kind:'patient',name:'Demo patient',mrn:'DEMO-1',status:'Active'},
+          {kind:'invoice',id:'inv',patientId:'p',total:100,paid:0},
           {id:'r',kind:'result',labId:'l',patientId:'p',at:'2026-01-03T11:00:00Z',name:'Example',value:'7',units:'units',stage:'Reported'}],
       };
       throw Error('Unexpected IPC '+command);
@@ -47,6 +48,8 @@ async function smoke() {
     document.getElementById(group.getAttribute('aria-controls')).inert === (group!==active));
   if(groups.length!==6 || !onlyOpen(null)) throw Error('Sidebar must start collapsed');
   if(pages.length!==15) throw Error('Missing destinations');
+  const badge=document.querySelector('.mg-group .mg-badge');
+  if(badge?.textContent!=='1'||!badge.closest('button').title.startsWith('Finance')) throw Error('Finance notification');
   const search=document.querySelector('[aria-label="Find a patient"]');
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(search,'DEMO-1');
   search.dispatchEvent(new Event('input',{bubbles:true}));
@@ -64,7 +67,7 @@ async function smoke() {
     await check(()=>document.getElementById(group.getAttribute('aria-controls')).offsetHeight>0,'Expanded height');
     for(const button of document.getElementById(group.getAttribute('aria-controls')).querySelectorAll('button')) {
       button.click();
-      await check(()=>document.querySelector('main h1')?.textContent===button.textContent,'Navigation '+button.textContent);
+      await check(()=>document.querySelector('main h1')?.textContent===button.querySelector('span').textContent,'Navigation '+button.textContent);
       if(document.documentElement.scrollWidth>innerWidth) throw Error('Overflow '+button.textContent);
     }
   }
@@ -74,6 +77,7 @@ async function smoke() {
   await check(()=>pages.every(b=>b.closest('.mg-section').offsetHeight===0),'Collapsed height');
   document.querySelector('[aria-label="Collapse navigation"]').click();
   await check(()=>document.querySelector('[data-compact=true]') && onlyOpen(null),'Compact navigation');
+  if(badge.offsetWidth!==8) throw Error('Compact notification dot');
   groups[1].click();
   await check(()=>document.querySelector('[data-compact=false]') && onlyOpen(groups[1]),'Expand by icon');
   find('Switch workspace').click();
