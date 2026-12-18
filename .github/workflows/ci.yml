@@ -9,14 +9,36 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
+  frontend:
+    name: ${{ matrix.script }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, windows-latest]
+        script: [test:ui, test:management, test:dsp, build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run ${{ matrix.script }}
+
+  backend:
+    name: Rust ${{ matrix.task }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+        task: [test, check]
 
     steps:
       - name: Check out repository
@@ -26,12 +48,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: New-Item -ItemType Directory -Force -Path .cargo/tmp | Out-Null
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -51,23 +67,4 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev
 
-      - name: Install JavaScript dependencies
-        run: npm ci
-
-      - name: Test workspace access and monitoring
-        run: npm run test:ui
-
-      - name: Test management dashboard, patient care and operations
-        run: npm run test:management
-
-      - name: Test signal processing
-        run: npm run test:dsp
-
-      - name: Test Rust backend and management rules
-        run: npm run test:rust
-
-      - name: Build frontend
-        run: npm run build
-
-      - name: Check Rust backend
-        run: cargo check --manifest-path src-tauri/Cargo.toml --no-default-features
+      - run: cargo ${{ matrix.task }} --locked --manifest-path src-tauri/Cargo.toml --no-default-features
