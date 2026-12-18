@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeft, Plus, Search, Users, X, Trash2 } from 'lucide-react';
-import { DEPARTMENTS } from './Sidebar';
+import { useDirectory } from './DepartmentDirectory';
+import { Connectivity } from './Connectivity';
+import { Building2, Cable, ShieldCheck } from 'lucide-react';
 import type { AuditEvent, DepartmentId, UserSummary } from '../types';
 
 export const staffRoles: Record<string, string> = {
@@ -15,6 +17,10 @@ const roleOptions = Object.entries(staffRoles).map(([role, name]) => <option key
 interface AdminPanelProps { currentUserId: string; onClose: () => void; appearance: React.ReactNode; }
 
 export function AdminPanel({ currentUserId, onClose, appearance }: AdminPanelProps) {
+  const {departments:DEPARTMENTS,update}=useDirectory();
+  const [tab,setTab]=useState('Governance');
+  const [removing,setRemoving]=useState('');
+  const tabs=[['Governance',ShieldCheck],['Department Management',Building2],['Connectivity',Cable]] as const;
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [showAudit, setShowAudit] = useState(false);
@@ -24,7 +30,7 @@ export function AdminPanel({ currentUserId, onClose, appearance }: AdminPanelPro
   const [accountToDelete, setAccountToDelete] = useState<UserSummary | null>(null);
   const [departmentUser, setDepartmentUser] = useState<UserSummary | null>(null);
   const [departmentDraft, setDepartmentDraft] = useState<DepartmentId[]>([]);
-  const [newDepartments, setNewDepartments] = useState<DepartmentId[]>(['ICU']);
+  const [newDepartments, setNewDepartments] = useState<DepartmentId[]>([DEPARTMENTS[0].id]);
   const [password, setPassword] = useState('');
   const [role, setRole] = useState('NURSE');
   const [error, setError] = useState<string | null>(null);
@@ -47,11 +53,24 @@ export function AdminPanel({ currentUserId, onClose, appearance }: AdminPanelPro
         departments: role === 'ADMIN' ? DEPARTMENTS.map(item => item.id) : newDepartments,
       });
       setUsername(''); setPassword(''); setAdding(false);
-      setRole('NURSE'); setNewDepartments(['ICU']);
+      setRole('NURSE'); setNewDepartments([DEPARTMENTS[0].id]);
       await refresh();
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
+
+  async function changeDirectory(id:string,name?:string) {
+    setBusy(true);setError(null);
+    try {
+      const list=await invoke<{id:string;name:string}[]>(name===undefined?'delete_department':'add_department',{id,name});
+      update(list);
+      setRemoving('');
+      setNewDepartments([list[0].id]);
+      await refresh();
+      return true;
+    } catch (reason) { setError(String(reason));return false; }
+    finally {setBusy(false);}
+  }
 
   const changeRole = async (userId: string, nextRole: string) => {
     setError(null);
@@ -114,9 +133,43 @@ export function AdminPanel({ currentUserId, onClose, appearance }: AdminPanelPro
       {appearance}
     </header>
     <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8">
-      <p className="text-xs text-muted-foreground">Administration / Staff</p>
+      <h1 className="text-2xl font-semibold">Settings</h1>
+      <nav className="my-6 flex flex-wrap gap-2 border-b border-border" aria-label="Settings">
+        {tabs.map(([title,Icon])=><button key={title} disabled={busy} aria-current={tab===title?'page':undefined}
+          className="flex items-center gap-2 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-current:border-primary aria-current:text-primary"
+          onClick={()=>{setTab(title);setError(null);setRemoving('');}}>
+          <Icon size={17}/>{title}
+        </button>)}
+      </nav>
+      {tab==='Connectivity' ? <Connectivity departments={DEPARTMENTS}/> : tab==='Department Management' ? <section>
+        <h2 className="text-xl font-semibold">Hospital departments</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Departments appear in both workspaces. Assign staff access under Governance.</p>
+        <form className="my-6 flex flex-wrap items-end gap-3 rounded-xl border border-border bg-card p-5" onSubmit={async event=>{
+          event.preventDefault();
+          const form=event.currentTarget;
+          const data=new FormData(form);
+          if(await changeDirectory(String(data.get('id')),String(data.get('name')))) form.reset();
+        }}>
+          <label className="text-sm">Code<input required name="id" pattern="[A-Za-z][A-Za-z0-9_\-]{0,15}" maxLength={16} placeholder="ORTHO" className="mt-2 block h-10 w-40 rounded-md border border-input bg-background px-3 uppercase"/></label>
+          <label className="flex-1 text-sm">Department name<input required name="name" maxLength={80} placeholder="Orthopedics" className="mt-2 block h-10 w-full rounded-md border border-input bg-background px-3"/></label>
+          <button disabled={busy} className="flex h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm text-primary-foreground"><Plus size={16}/>Add department</button>
+        </form>
+        {error && <p role="alert" className="mb-4 text-sm text-critical">{error}</p>}
+        <div className="divide-y divide-border rounded-xl border border-border bg-card">
+          {DEPARTMENTS.map(d=><div key={d.id} className="flex flex-wrap items-center gap-4 p-4 text-sm">
+            <span className="min-w-20 font-mono text-muted-foreground">{d.id}</span>
+            <strong className="flex-1 break-words">{d.name}</strong>
+            {removing===d.id ? <>
+              <p className="max-w-sm text-muted-foreground">Archive this department? Its records are retained. Add the same code and name to restore access.</p>
+              <button disabled={busy} onClick={()=>setRemoving('')}>Cancel</button>
+              <button disabled={busy} className="rounded-md bg-critical px-3 py-2 text-critical-foreground" onClick={()=>changeDirectory(d.id)}>Confirm deletion</button>
+            </> : <button disabled={busy || DEPARTMENTS.length===1} className="flex items-center gap-2 text-critical disabled:opacity-40"
+              aria-label={'Delete '+d.name} onClick={()=>{setError(null);setRemoving(d.id);}}><Trash2 size={15}/>Delete</button>}
+          </div>)}
+        </div>
+      </section> : <>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
-        <div><h1 className="text-2xl font-semibold">Staff accounts</h1><p className="mt-2 text-sm text-muted-foreground">{users.length} accounts · Roles and access</p></div>
+        <div><h2 className="text-xl font-semibold">Staff accounts</h2><p className="mt-2 text-sm text-muted-foreground">{users.length} accounts · Roles and access</p></div>
         <button onClick={() => { setAdding(true); setError(null); }} className="flex items-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground"><Plus className="h-4 w-4"/>Add staff</button>
       </div>
       <div className="mt-8 border-y border-border py-4">
@@ -148,6 +201,7 @@ export function AdminPanel({ currentUserId, onClose, appearance }: AdminPanelPro
       </div>
       <button onClick={() => { setShowAudit(value => !value); if (!showAudit) void refreshAudit(); }} className="mt-6 text-sm text-primary underline">{showAudit ? 'Hide audit log' : 'View audit log'}</button>
       {showAudit && <div className="mt-3 max-h-56 overflow-auto rounded-md border border-border text-xs">{auditEvents.map(event => <div key={event.id} className="grid grid-cols-[10rem_1fr_1fr] gap-3 border-b border-border px-3 py-2"><span className="text-muted-foreground">{event.created_at}</span><span className="font-mono">{event.action}</span><span>{event.resource_type ?? 'system'}{event.resource_id ? ` / ${event.resource_id}` : ''}</span></div>)}</div>}
+      </>}
     </main>
     {adding && <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-overlay p-4" onClick={() => !busy && setAdding(false)}>
       <section role="dialog" aria-modal="true" aria-label="Add staff" className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-lg border border-border bg-popover p-6 text-popover-foreground" onClick={event => event.stopPropagation()}>

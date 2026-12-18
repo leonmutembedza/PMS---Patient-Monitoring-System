@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarDays, HeartPulse, LockKeyhole, LogOut, Users } from 'lucide-react';
+import { ArrowRight, CalendarDays, HeartPulse, LockKeyhole, LogOut, Settings } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { UserSession } from '../types';
 
@@ -36,7 +36,7 @@ export function WorkspaceSelector({ session, appearance, onChoose, onLogout, onA
       <div className="flex items-center gap-2 text-sm">
         {appearance}
         {session.permissions.includes('administration:manage') &&
-          <button onClick={onAdmin} className="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-accent"><Users size={16}/> Staff</button>}
+          <button onClick={onAdmin} className="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-accent"><Settings size={16}/> Settings</button>}
         <button onClick={onLogout} className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 hover:bg-accent"><LogOut size={16}/>Sign out</button>
       </div>
     </header>

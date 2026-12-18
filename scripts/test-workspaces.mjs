@@ -16,11 +16,18 @@ async function smoke() {
     }
     throw Error(message);
   }
+  let directory=[{id:'ICU',name:'Intensive Care Unit'},{id:'ED',name:'Emergency Department'}];
   window.__TAURI_INTERNALS__ = {
-    async invoke(command) {
+    async invoke(command,args) {
+      if(command==='list_departments') return directory;
+      if(command==='list_users'||command==='list_device_profiles') return [];
+      if(command==='add_device_profile') return [{...args.profile,id:'profile'}];
+      if(command==='delete_device_profile') return [];
+      if(command==='add_department') return directory=[...directory,args];
+      if(command==='delete_department') return directory=directory.filter(d=>d.id!==args.id);
       if(command==='get_current_user') return {
         session_id:'test', expires_at:Date.now()/1000+3600, display_name:'Test admin',
-        roles:['ADMIN'], departments:['ICU','ED'], permissions:['management:read','monitoring:read'],
+        roles:['ADMIN'], departments:['ICU','ED'], permissions:['management:read','monitoring:read','administration:manage'],
       };
       if(command==='management_command') return {
         version:0,role:'ADMIN',monitorPatients:{},activity:[],checkpoints:[],staff:[],
@@ -35,6 +42,35 @@ async function smoke() {
   await check(()=>find('Open monitoring') && find('Open management'), 'Workspace selector missing');
   find('Open management').click();
   await check(()=>find('Active patients'),'Dashboard missing');
+  find('Settings').click();
+  await check(()=>find('Governance') && find('Add staff'),'Governance');
+  find('Department Management').click();
+  await check(()=>find('Add department'),'Department Management');
+  document.querySelector('input[name=id]').value='ORTHO';
+  document.querySelector('input[name=name]').value='Orthopedics';
+  find('Add department').click();
+  const ortho=()=>document.querySelector('.management option[value=ORTHO]');
+  await check(()=>ortho()?.textContent==='Orthopedics','Department added');
+  document.querySelector('[aria-label="Delete Orthopedics"]').click();
+  await check(()=>find('Confirm deletion'),'Deletion confirmation');
+  find('Confirm deletion').click();
+  await check(()=>!ortho(),'Department removed');
+  find('Connectivity').click();
+  await check(()=>find('Connectivity').getAttribute('aria-current')==='page','Connectivity');
+  await check(()=>find('Save profile')?.matches(':enabled'),'Profile form');
+  document.querySelector('select[name=department]').value='ICU';
+  document.querySelector('input[name=device]').value='Demo device';
+  document.querySelector('input[name=host]').value='gateway.example';
+  document.querySelector('input[name=port]').value='443';
+  find('Save profile').click();
+  const removeProfile=()=>document.querySelector('[aria-label="Delete profile Demo device"]');
+  await check(()=>removeProfile() && document.body.textContent.includes('Offline'),'Offline profile');
+  removeProfile().click();
+  await check(()=>find('Confirm deletion'),'Profile deletion confirmation');
+  find('Confirm deletion').click();
+  await check(()=>!removeProfile(),'Profile deleted');
+  find('Back to PMS').click();
+  await check(()=>!find('Governance'),'Settings closed');
   for(const theme of ['dark','glass','light']) {
     document.querySelector('[aria-label^="Appearance:"]').click();
     await check(()=>localStorage.getItem('pms-theme')===theme,'Theme '+theme);

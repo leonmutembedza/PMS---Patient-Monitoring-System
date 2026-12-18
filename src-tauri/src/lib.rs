@@ -1,6 +1,7 @@
 mod ai_insights;
 mod auth;
 mod clinical;
+mod connectivity;
 mod data;
 mod engine;
 mod google;
@@ -196,6 +197,31 @@ fn has_permission(
         .lock()
         .map_err(|_| "authentication state is unavailable".to_string())?
         .has_permission(&resource, &action))
+}
+
+#[tauri::command]
+fn list_departments(auth: State<'_, Arc<Mutex<AuthStore>>>) -> Result<Vec<auth::Department>, String> {
+    let store = auth.lock().map_err(|_| "Session unavailable")?;
+    let session = store.current_session().ok_or("Sign in to view departments")?;
+    let mut list = store.departments().map_err(|e| e.to_string())?;
+    list.retain(|d| session.departments.contains(&d.id));
+    Ok(list)
+}
+
+#[tauri::command]
+fn add_department(auth: State<'_, Arc<Mutex<AuthStore>>>, id: String, name: String) -> Result<Vec<auth::Department>, String> {
+    let mut store = auth.lock().map_err(|_| "Session unavailable")?;
+    if !store.has_permission("administration", "manage") { return Err("Administrator access required".into()); }
+    store.add_department(&id, &name).map_err(|e| e.to_string())?;
+    store.departments().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_department(auth: State<'_, Arc<Mutex<AuthStore>>>, id: String) -> Result<Vec<auth::Department>, String> {
+    let mut store = auth.lock().map_err(|_| "Session unavailable")?;
+    if !store.has_permission("administration", "manage") { return Err("Administrator access required".into()); }
+    store.delete_department(&id).map_err(|e| e.to_string())?;
+    store.departments().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -421,6 +447,12 @@ pub fn run() {
             get_current_user,
             has_permission,
             list_users,
+            list_departments,
+            add_department,
+            delete_department,
+            connectivity::list_device_profiles,
+            connectivity::add_device_profile,
+            connectivity::delete_device_profile,
             create_user,
             set_user_role,
             set_user_departments,

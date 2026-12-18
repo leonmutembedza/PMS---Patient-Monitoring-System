@@ -2,6 +2,14 @@
 
 After sign-in, choose a workspace. Both share the same light, dark and Liquid Glass appearance settings. Use **Switch workspace** to return to the selector. Monitoring simulation continues independently. Alerts are visible only inside monitoring.
 
+## Settings
+
+Administrators can open Settings from the workspace selector, the monitoring account menu or the management header.
+
+- **Governance** manages staff accounts, roles, department assignments and audit history. Shift scheduling remains under Operations in management.
+- **Department Management** adds hospital units to both workspaces. Use a short code beginning with a letter. Deletion archives a unit and keeps its records. Reassign non-admin staff first, including suspended users. At least one department must remain. Enter the original code and name to restore a unit.
+- **Connectivity** saves offline test gateway profiles for HL7 v2 / MLLP or FHIR REST. Choose a department, enter a fictional device label, test host and port, and review the TLS setting. Do not enter credentials or patient information. Saving does not contact equipment, verify connectivity or import measurements.
+
 ## Management demo
 
 Use fictional data only. This single-workstation demonstration grants management access by staff role and department. Administrators can exercise all workflows. Reception handles registration, scheduling and queues. Clinical staff manage encounters and admissions. Pharmacy, laboratory, coordinator and accounting accounts have task-specific views.

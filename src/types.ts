@@ -57,14 +57,7 @@ export interface PatientSnapshot {
   contributing_factors: ContributingFactor[];
 }
 
-export type DepartmentId =
-  | 'ICU'
-  | 'ED'
-  | 'WARD'
-  | 'SURG'
-  | 'CARD'
-  | 'NEURO'
-  | 'OTHER';
+export type DepartmentId = string;
 
 export interface DepartmentConfig {
   id: DepartmentId;

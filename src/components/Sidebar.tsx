@@ -63,7 +63,7 @@ export function Sidebar({ departments, patients, selected, onSelect, collapsed, 
         {departments.map((department) => {
           const departmentPatients = patients.filter((patient) => (patient.department || "ICU") === department.id);
           const critical = departmentPatients.filter((patient) => getRiskLevel(patient.current_snapshot.news2.total) === "high").length;
-          const Icon = icons[department.id];
+          const Icon = icons[department.id] ?? department.icon;
           const active = selected === department.id;
           return (
             <button

@@ -176,7 +176,7 @@ test('workspace selection shows both tiles and restricts monitoring and staff fo
   assert.match(markup, /Patient Monitoring System/);
   assert.match(markup, /Patient Management System/);
   assert.match(markup, /Open management/);
-  assert.doesNotMatch(markup, /Open monitoring| Staff/);
+  assert.doesNotMatch(markup, /Open monitoring| Settings/);
   assert.match(markup, /disabled=""/);
   assert.match(markup, /Theme/);
   assert.equal(hasWorkspace(session, 'monitoring'), false);

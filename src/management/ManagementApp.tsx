@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeftRight, Bed, CalendarDays, ChevronDown, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, History, Hospital, LayoutDashboard, LogOut, Package, Pill, Receipt, RefreshCw, Search, Settings, Users, Wallet, type LucideIcon } from 'lucide-react';
 import type { UserSession } from '../types';
 import { Blocks, ContactRound, Stethoscope, Wrench, Landmark, ShieldCheck, ChevronLeft, ChevronRight } from 'lucide-react';
-import { DEPARTMENTS } from '../components/Sidebar';
+import { useDirectory } from '../components/DepartmentDirectory';
 import { Care } from './Care';
 import { Operations } from './Operations';
 import { Form, Table, type PageProps, type Row } from './shared';
@@ -34,7 +34,7 @@ const menu: Record<string,[string,LucideIcon,string]> = {
   laboratory: ['Laboratory',FlaskConical,'Clinical'],
   inventory: ['Inventory',Package,'Operations'],
   equipment: ['Equipment',HeartPulse,'Operations'],
-  staff: ['Staff',Hospital,'Operations'],
+  staff: ['Shifts & attendance',Hospital,'Operations'],
   billing: ['Billing',Receipt,'Finance'],
   expenses: ['Expenses',Wallet,'Finance'],
   reports: ['Reports',FileText,'Finance'],
@@ -110,7 +110,9 @@ function canLeave() {
 }
 
 export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,openMonitor}:Props) {
-  const [dept,setDept]=useState<string>(session.departments[0] ?? '');
+  const {departments}=useDirectory();
+  const [selection,setDept]=useState(departments[0]?.id ?? '');
+  const dept=departments.find(d=>d.id===selection)?.id ?? departments[0]?.id ?? '';
   const [snapshot,setSnapshot]=useState<Snapshot>();
   const [page,setPage]=useState('dashboard');
   const [openGroup,setOpenGroup]=useState<string | null>(null);
@@ -143,6 +145,10 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
     } finally { if(current===sequence.current) setBusy(false); }
   }
   useEffect(()=>{
+    setSnapshot(undefined);
+    setDept(dept);
+    setQuery('');
+    setPatientId('');
     if(dept) void run('load',{});
     return ()=>{ sequence.current++; };
   },[dept]);
@@ -165,7 +171,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       <select aria-label="Department" value={dept} disabled={busy} onChange={e=>{
         if(!canLeave())return;
         setSnapshot(undefined);setDept(e.target.value);go('dashboard');
-      }}>{session.departments.map(d=><option key={d} value={d}>{DEPARTMENTS.find(x=>x.id===d)?.name??d}</option>)}</select>
+      }}>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select>
       {snapshot?.pages.includes('patients') && <div className="mg-search"><Search size={16}/>
         <input aria-label="Find a patient" type="search" placeholder="Find a patient…" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('');}}/>
         {results && <div>{!results.length && <p>No matches</p>}{results.map(p=>
@@ -173,7 +179,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       </div>}
       <span className="mg-user">{session.display_name}</span>
       {appearance}
-      {session.permissions.includes('administration:manage') && <button aria-label="Administration" onClick={onAdmin}><Settings size={17}/></button>}
+      {session.permissions.includes('administration:manage') && <button onClick={onAdmin}><Settings size={17}/>Settings</button>}
       <button onClick={()=>canLeave() && onSwitch()}><ArrowLeftRight size={16}/> Switch workspace</button>
       <button aria-label="Sign out" title="Sign out" onClick={()=>canLeave() && onLogout()}><LogOut size={17}/></button>
     </header>
