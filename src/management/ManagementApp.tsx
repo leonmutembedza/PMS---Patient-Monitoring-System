@@ -179,13 +179,15 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
             onClick={()=>setOpenGroup(expanded ? null : group)}>
             {group}<ChevronDown size={15} aria-hidden="true"/>
           </button>
-          <div id={id} hidden={!expanded}>
+          <div id={id} className="mg-section" inert={!expanded}>
+            <div>
             {links.filter(key=>menu[key][2]===group).map(key=>{
               const [title,Icon]=menu[key];
               return <button key={key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}>
                 <Icon size={16}/>{title}
               </button>;
             })}
+            </div>
           </div>
         </div>;
       })}

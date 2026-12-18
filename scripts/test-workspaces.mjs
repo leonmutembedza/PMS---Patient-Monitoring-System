@@ -42,7 +42,7 @@ async function smoke() {
   const pages = Array.from(document.querySelectorAll('.management nav button:not([aria-expanded])'));
   const onlyOpen = active => groups.every(group =>
     group.getAttribute('aria-expanded') === String(group===active) &&
-    document.getElementById(group.getAttribute('aria-controls')).hidden === (group!==active));
+    document.getElementById(group.getAttribute('aria-controls')).inert === (group!==active));
   if(groups.length!==6 || !onlyOpen(null)) throw Error('Sidebar must start collapsed');
   if(pages.length!==15) throw Error('Missing destinations');
   const search=document.querySelector('[aria-label="Find a patient"]');
@@ -57,6 +57,9 @@ async function smoke() {
   for(const group of groups) {
     group.click();
     await check(()=>onlyOpen(group),'Exclusive section '+group.textContent);
+    // Virtual time advances timers independently of compositor frames.
+    document.querySelectorAll('.mg-section').forEach(el=>el.getAnimations().forEach(a=>a.finish()));
+    await check(()=>document.getElementById(group.getAttribute('aria-controls')).offsetHeight>0,'Expanded height');
     for(const button of document.getElementById(group.getAttribute('aria-controls')).querySelectorAll('button')) {
       button.click();
       await check(()=>document.querySelector('main h1')?.textContent===button.textContent,'Navigation '+button.textContent);
@@ -65,6 +68,8 @@ async function smoke() {
   }
   groups.at(-1).click();
   await check(()=>onlyOpen(null),'Collapse active section');
+  document.querySelectorAll('.mg-section').forEach(el=>el.getAnimations().forEach(a=>a.finish()));
+  await check(()=>pages.every(b=>b.closest('.mg-section').offsetHeight===0),'Collapsed height');
   find('Switch workspace').click();
   await check(()=>find('Open monitoring') && find('Open management'),'Switch failed');
   document.body.dataset.result='passed';
