@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 
 export type Row = Record<string, any>;
 export interface PageProps {
+  staff?:Row[];
   patientId?: string;
   page: string;
   role: string;

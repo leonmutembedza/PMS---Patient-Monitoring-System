@@ -124,6 +124,31 @@ pub(super) fn apply(
     data: &Value,
 ) -> Result<(), String> {
     match action {
+        "patients.assign" if ctx.role == "ADMIN" => {
+            let id = active_patient(rows, data)?;
+            let staff_id = required(data, "staffId")?;
+            let patient = find_mut(rows, "patient", &id)?;
+            let mut ids = patient["assignedStaff"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            ids.retain(|v| v != &staff_id);
+            if data["remove"] != true {
+                if !ctx.staff.iter().any(|u| {
+                    u.user_id == staff_id
+                        && u.status == "ACTIVE"
+                        && u.departments.contains(&ctx.department)
+                        && u.roles
+                            .iter()
+                            .any(|role| matches!(role.as_str(), "DOCTOR" | "CLINICIAN" | "NURSE"))
+                }) {
+                    return Err("Select an active clinician in this department".into());
+                }
+                ids.push(json!(staff_id));
+            }
+            patient["assignedStaff"] = Value::Array(ids);
+            Ok(())
+        }
         "patients.register" | "patients.edit" => {
             save_patient(rows, ctx, data, action == "patients.edit")
         }
@@ -176,6 +201,38 @@ pub(super) fn apply(
 #[cfg(test)]
 mod registry_tests {
     use super::*;
+    #[test]
+    fn assignments_require_admin_and_active_department_clinician() {
+        let mut rows = vec![json!({"kind":"patient","id":"p"})];
+        let mut ctx = Context {
+            department: "ED".into(),
+            role: "NURSE".into(),
+            ..Default::default()
+        };
+        let mut data = json!({"patientId":"p","staffId":"u"});
+        let assign = |rows: &mut Vec<Value>, ctx: &Context, data: &Value| {
+            apply(rows, ctx, "patients.assign", data)
+        };
+        assert!(assign(&mut rows, &ctx, &data).is_err());
+        ctx.role = "ADMIN".into();
+        ctx.staff.push(crate::auth::UserSummary {
+            user_id: "u".into(),
+            username: "staff".into(),
+            display_name: "Demo".into(),
+            status: "ACTIVE".into(),
+            roles: vec!["NURSE".into()],
+            departments: vec!["ICU".into()],
+        });
+        assert!(assign(&mut rows, &ctx, &data).is_err());
+        ctx.department = "ICU".into();
+        for _ in 0..2 {
+            assign(&mut rows, &ctx, &data).unwrap();
+        }
+        assert_eq!(rows[0]["assignedStaff"], json!(["u"]));
+        data["remove"] = json!(true);
+        assign(&mut rows, &ctx, &data).unwrap();
+        assert_eq!(rows[0]["assignedStaff"], json!([]));
+    }
     #[test]
     fn registry_preserves_identity_and_checks_duplicates() {
         let mut rows = vec![];

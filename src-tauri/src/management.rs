@@ -81,6 +81,7 @@ fn visible(rows: Vec<Value>, role: &str) -> Vec<Value> {
                 "patient" => {
                     if !has("encounters") {
                         row.as_object_mut()?.remove("monitorId");
+                        row.as_object_mut()?.remove("assignedStaff");
                     }
                     if !has("patients") {
                         row.as_object_mut()?.retain(|k, _| {

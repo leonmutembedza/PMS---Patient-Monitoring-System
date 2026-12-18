@@ -8,7 +8,10 @@ const patientFields = {
   '?duplicateReview': ['Separate patient'],
 };
 
-function Profile({rows, run, openMonitor, patient, role, monitorPatients}: PageProps & {patient: Row}) {
+function Profile({rows, run, openMonitor, patient, role, monitorPatients, staff=[]}: PageProps & {patient: Row}) {
+  const assigned:string[]=patient.assignedStaff??[];
+  const clinicians=staff.filter(u=>u.status==='ACTIVE' && !assigned.includes(u.user_id) &&
+    u.roles.some((role:string)=>['NURSE','DOCTOR','CLINICIAN'].includes(role)));
   const [tab, setTab] = useState('Overview');
   const related = rows.filter(r => r.patientId === patient.id);
   const tabs: Record<string, string> = clinical(role) ? {
@@ -27,6 +30,17 @@ function Profile({rows, run, openMonitor, patient, role, monitorPatients}: PageP
       ).map(([key, value]) => <div key={key}><dt>{key.replace(/[A-Z]/g, c => ' ' + c).toUpperCase()}</dt><dd>{value}</dd></div>)}</dl>
       {clinical(role) && (patient.status !== 'Archived' && patient.monitorId && monitorPatients[patient.monitorId] && openMonitor ?
         <button onClick={() => openMonitor(patient.monitorId)}>Open monitoring</button> : <p>No monitoring data available.</p>)}
+      {role==='ADMIN' && patient.status!=='Archived' && <details className="mg-card">
+        <summary>Care assignments ({assigned.length})</summary>
+        {assigned.map(id=><div key={id} className="mg-actions">
+          {staff.find(u=>u.user_id===id)?.display_name??'Former department member'}
+          <button onClick={()=>run('patients.assign',{patientId:patient.id,staffId:id,remove:true})}>Remove</button>
+        </div>)}
+        {clinicians.length ? <Form title="Assign care team member"
+          fields={{staffId:Object.fromEntries(clinicians.map(u=>[u.user_id,u.display_name+' · '+u.username]))}}
+          onSave={data=>run('patients.assign',{patientId:patient.id,...data})}/> :
+          <p>No other active clinical staff in this department.</p>}
+      </details>}
       {patient.status !== 'Archived' && <details>
         <summary>Edit registration</summary>
         <Form title="Edit registration" initial={patient} fields={patientFields}
