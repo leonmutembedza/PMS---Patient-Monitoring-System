@@ -2,10 +2,51 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { overview, pendingCounts } from './src/management/dashboard';
+import { roleOverview } from './src/management/roleOverview';
 import { Form, Table } from './src/management/shared';
 Object.assign(globalThis, {React});
 
 const now = new Date('2026-01-03T11:00:00Z');
+const roles:Record<string,string[]> = {
+  ADMIN:['patients','appointments','beds','billing','inventory','history','reports'],
+  DOCTOR:['patients','appointments','encounters','laboratory'],
+  CLINICIAN:['patients','appointments','encounters','laboratory'],
+  NURSE:['patients','prescriptions','beds','encounters'],
+  RECEPTIONIST:['patients','appointments','queue'],
+  COORDINATOR:['beds','queue'],
+  ACCOUNTANT:['billing','expenses','reports'],
+  LAB_TECH:['laboratory'],
+  PHARMACIST:['prescriptions','inventory'],
+};
+const fixtures=[
+  {kind:'patient',id:'p',assignedStaff:['me']},{kind:'patient',id:'other',assignedStaff:['another']},
+  {kind:'lab',patientId:'other',status:'Requested'},
+  {kind:'prescription',patientId:'p',status:'Dispensed'},
+  {kind:'prescription',patientId:'other',status:'Dispensed'},
+  {kind:'bed',status:'Occupied'},{kind:'bed',status:'Cleaning'},
+  {kind:'payment',at:'2026-01-03T00:00:00Z',amount:2500},
+  {kind:'payment',at:'2026-01-03T00:05:00Z',amount:-500},
+  {kind:'payment',at:'2025-12-31T23:59:59Z',amount:100},
+  {kind:'expense',at:'2026-01-01T10:00:00Z',amount:300},
+  {kind:'batch',expiry:'2026-02-02'},{kind:'batch',expiry:'2026-02-03'},
+];
+const summary=(role:string)=>roleOverview(fixtures,role,'me',roles[role],now);
+for(const role of Object.keys(roles)){
+  const {cards,panels,actions}=summary(role);
+  assert.equal(cards.length,4,role);
+  assert.equal(panels.length,2,role);
+  assert.ok(actions.length>=2);
+  for(const entry of [...cards,...panels,...actions]) assert.ok(roles[role].includes(entry.page));
+  assert.equal(roleOverview([],role,'me',[],now).cards.length,0);
+}
+assert.equal(summary('DOCTOR').cards[0].value,'1');
+assert.equal(summary('DOCTOR').cards[2].value,'0');
+assert.equal(summary('NURSE').cards[1].value,'1');
+assert.equal(summary('COORDINATOR').cards[0].value,'50%');
+assert.equal(summary('ACCOUNTANT').cards[0].value,'$20.00');
+assert.equal(summary('ACCOUNTANT').cards[3].value,'$17.00');
+assert.equal(summary('PHARMACIST').cards[2].value,'1');
+assert.equal(roleOverview([],'ADMIN','me',roles.ADMIN,now).cards[1].value,'—');
 const rows = [
   {kind:'patient',status:'Archived'}, {kind:'patient',status:'Active'},
   {kind:'appointment',start:now.toISOString(),status:'Confirmed'},
