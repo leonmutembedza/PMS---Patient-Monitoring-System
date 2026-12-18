@@ -24,8 +24,10 @@
 .management :focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
 .management main:focus { outline:none; }
 .management nav { padding:0 12px 24px; background:var(--sidebar); color:var(--sidebar-foreground); border-right:1px solid var(--border); overflow:auto; }
-.management nav small, .management dt { display:block; font-size:10px; font-weight:600; color:var(--muted-foreground); letter-spacing:.1em; text-transform:uppercase; }
-.management nav small { margin:20px 10px 6px; }
+.management dt { display:block; font-size:10px; font-weight:600; color:var(--muted-foreground); letter-spacing:.1em; text-transform:uppercase; }
+.management nav button.mg-group { justify-content:space-between; margin-top:6px; font-weight:600; padding-block:10px; }
+.management nav .mg-group[aria-expanded=true] svg { transform:rotate(180deg); }
+.management nav > div > div { padding-left:8px; }
 .management nav button { width:100%; justify-content:flex-start; background:transparent; border-color:transparent; gap:11px; }
 .management main { overflow:auto; min-width:0; padding:clamp(16px,2.4vw,36px); }
 .management main > * { max-width:1500px; margin-inline:auto; }
@@ -67,7 +69,10 @@
 @media(max-width:900px) {
   .management { grid-template:auto auto 1fr / minmax(0,1fr); }
   .management nav { display:flex; padding:6px; overflow:auto; white-space:nowrap; }
-  .management nav small,.mg-user { display:none; }
+  .management nav > div { flex-shrink:0; }
+  .management nav > div > div:not([hidden]) { display:flex; }
+  .management nav button.mg-group { margin:0; }
+  .mg-user { display:none; }
   .management header { padding:8px; }
 }
 @media print {

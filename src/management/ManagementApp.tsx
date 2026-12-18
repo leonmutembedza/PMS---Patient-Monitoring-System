@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowLeftRight, Bed, CalendarDays, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, History, Hospital, LayoutDashboard, LogOut, Package, Pill, Receipt, RefreshCw, Search, Settings, Users, Wallet, type LucideIcon } from 'lucide-react';
+import { ArrowLeftRight, Bed, CalendarDays, ChevronDown, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, History, Hospital, LayoutDashboard, LogOut, Package, Pill, Receipt, RefreshCw, Search, Settings, Users, Wallet, type LucideIcon } from 'lucide-react';
 import type { UserSession } from '../types';
 import { DEPARTMENTS } from '../components/Sidebar';
 import { Care } from './Care';
@@ -109,6 +109,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
   const [dept,setDept]=useState<string>(session.departments[0] ?? '');
   const [snapshot,setSnapshot]=useState<Snapshot>();
   const [page,setPage]=useState('dashboard');
+  const [openGroup,setOpenGroup]=useState<string | null>(null);
   const [query,setQuery]=useState('');
   const [patientId,setPatientId]=useState('');
   const [error,setError]=useState('');
@@ -170,10 +171,23 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       <button aria-label="Sign out" title="Sign out" onClick={()=>canLeave() && onLogout()}><LogOut size={17}/></button>
     </header>
     <nav aria-label="Management">
-      {links.map((key,i)=>{
-        const [title,Icon,group]=menu[key];
-        return <div key={key}>{(!i || group!==menu[links[i-1]][2]) && <small>{group}</small>}
-          <button aria-current={page===key?'page':undefined} onClick={()=>go(key)}><Icon size={16}/>{title}</button></div>;
+      {[...new Set(links.map(key=>menu[key][2]))].map(group=>{
+        const expanded=openGroup===group;
+        const id='mg-group-'+group.replace(/ /g,'-');
+        return <div key={group}>
+          <button className="mg-group" aria-expanded={expanded} aria-controls={id}
+            onClick={()=>setOpenGroup(expanded ? null : group)}>
+            {group}<ChevronDown size={15} aria-hidden="true"/>
+          </button>
+          <div id={id} hidden={!expanded}>
+            {links.filter(key=>menu[key][2]===group).map(key=>{
+              const [title,Icon]=menu[key];
+              return <button key={key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}>
+                <Icon size={16}/>{title}
+              </button>;
+            })}
+          </div>
+        </div>;
       })}
     </nav>
     <main ref={main} tabIndex={-1}>

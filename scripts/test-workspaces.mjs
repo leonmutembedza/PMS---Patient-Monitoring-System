@@ -38,7 +38,12 @@ async function smoke() {
     document.querySelector('[aria-label^="Appearance:"]').click();
     await check(()=>localStorage.getItem('pms-theme')===theme,'Theme '+theme);
   }
-  const pages = Array.from(document.querySelectorAll('.management nav button'));
+  const groups = Array.from(document.querySelectorAll('.management nav button[aria-expanded]'));
+  const pages = Array.from(document.querySelectorAll('.management nav button:not([aria-expanded])'));
+  const onlyOpen = active => groups.every(group =>
+    group.getAttribute('aria-expanded') === String(group===active) &&
+    document.getElementById(group.getAttribute('aria-controls')).hidden === (group!==active));
+  if(groups.length!==6 || !onlyOpen(null)) throw Error('Sidebar must start collapsed');
   if(pages.length!==15) throw Error('Missing destinations');
   const search=document.querySelector('[aria-label="Find a patient"]');
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(search,'DEMO-1');
@@ -49,11 +54,17 @@ async function smoke() {
   find('Timeline').click();
   await check(()=>document.body.textContent.includes('2026-01-03T11:00:00Z') &&
     document.body.textContent.includes('Example · 7 · units · Reported'),'Timeline');
-  for(const button of pages) {
-    button.click();
-    await check(()=>document.querySelector('main h1')?.textContent===button.textContent,'Navigation '+button.textContent);
-    if(document.documentElement.scrollWidth>innerWidth) throw Error('Overflow '+button.textContent);
+  for(const group of groups) {
+    group.click();
+    await check(()=>onlyOpen(group),'Exclusive section '+group.textContent);
+    for(const button of document.getElementById(group.getAttribute('aria-controls')).querySelectorAll('button')) {
+      button.click();
+      await check(()=>document.querySelector('main h1')?.textContent===button.textContent,'Navigation '+button.textContent);
+      if(document.documentElement.scrollWidth>innerWidth) throw Error('Overflow '+button.textContent);
+    }
   }
+  groups.at(-1).click();
+  await check(()=>onlyOpen(null),'Collapse active section');
   find('Switch workspace').click();
   await check(()=>find('Open monitoring') && find('Open management'),'Switch failed');
   document.body.dataset.result='passed';
