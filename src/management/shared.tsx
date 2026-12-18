@@ -4,6 +4,7 @@ export type Row = Record<string, any>;
 export interface PageProps {
   staff?:Row[];
   patientId?: string;
+  recordId?: string;
   page: string;
   role: string;
   department: string;
@@ -27,7 +28,7 @@ interface FormProps {
 
 export function Form({ title, fields, initial, submit, onSave }: FormProps) {
   const [pending, setPending] = useState(false);
-  return <form className="mg-card" onChange={event => { event.currentTarget.dataset.dirty = 'yes'; }}
+  return <form className="mg-card" data-form={title} onChange={event => { event.currentTarget.dataset.dirty = 'yes'; }}
     onSubmit={async event => {
       event.preventDefault();
       const form = event.currentTarget;
@@ -65,7 +66,7 @@ export function Table({rows, columns, actions}: {
   if (!rows.length) return <p className="mg-empty">No records to display.</p>;
   return <div className="mg-table"><table>
     <thead><tr>{columns.map(col => <th key={col}>{label(col)}</th>)}{actions && <th>Actions</th>}</tr></thead>
-    <tbody>{rows.map((row, i) => <tr key={row.id ?? i}>
+    <tbody>{rows.map((row, i) => <tr key={row.id ?? i} data-record={row.id} tabIndex={-1}>
       {columns.map(col => <td key={col}>{row[col] == null || row[col] === '' ? '—' :
         typeof row[col] === 'boolean' ? row[col] ? 'Yes' : 'No' : row[col]}</td>)}
       {actions && <td><div className="mg-actions">{actions(row)}</div></td>}

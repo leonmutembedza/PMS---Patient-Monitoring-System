@@ -42,6 +42,16 @@ async function smoke() {
   await check(()=>find('Open monitoring') && find('Open management'), 'Workspace selector missing');
   find('Open management').click();
   await check(()=>find('Active patients'),'Dashboard missing');
+  if(document.querySelectorAll('.mg-metrics button').length!==4 || document.querySelectorAll('.mg-worklist').length!==2)
+    throw Error('Dashboard density');
+  find('Active patients').click();
+  await check(()=>find('Demo patient'),'Patient drill-down');
+  find('Back to overview').click();
+  await check(()=>find('Register patient'),'Patient shortcut');
+  find('Register patient').click();
+  await check(()=>document.activeElement?.name==='name','Registration form focus');
+  find('Overview').click();
+  await check(()=>find('Active patients'),'Return to dashboard');
   find('Settings').click();
   await check(()=>find('Governance') && find('Add staff'),'Governance');
   find('Department Management').click();

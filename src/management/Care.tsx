@@ -103,8 +103,8 @@ function localDay(d: Date) {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
-function Schedule({rows, run}: PageProps) {
-  const [day, setDay] = useState(localDay(new Date()));
+function Schedule({rows, run,recordId}: PageProps) {
+  const [day, setDay] = useState(()=>localDay(new Date(rows.find(r=>r.kind==='appointment'&&r.id===recordId)?.start??Date.now())));
   const [view, setView] = useState('Day');
   const [provider, setProvider] = useState('');
   const patients = patientOptions(rows);
@@ -219,9 +219,9 @@ function AttachDocument({save}: {save:(data:Row) => Promise<boolean>}) {
   </section>;
 }
 
-function Encounters({rows, run}: PageProps) {
+function Encounters({rows, run,recordId}: PageProps) {
   const patients = patientOptions(rows);
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState(recordId??'');
   const list = rows.filter(r => r.kind === 'encounter').map((r):Row => ({
     ...r, patient: patients[r.patientId] || 'Archived', started: new Date(r.created).toLocaleString()
   })).reverse();
@@ -270,7 +270,7 @@ function Beds({rows, run, role, monitorPatients, openMonitor}: PageProps) {
       <Form title="New bed" fields={{ward:'text',name:'text'}} onSave={d => run('beds.add',d)} />
     </details>
     <div className="mg-grid">
-      {beds.map(b => <section key={b.id} className="mg-card">
+      {beds.map(b => <section key={b.id} data-record={b.id} tabIndex={-1} className="mg-card">
         <h3>{b.ward} · {b.name}</h3>
         <p>{b.status} {patients[b.patientId]}</p>
         {b.status !== 'Occupied' && <details>

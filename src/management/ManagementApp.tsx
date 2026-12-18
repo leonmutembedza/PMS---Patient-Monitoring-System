@@ -1,3 +1,4 @@
+import { Dashboard } from './RoleDashboard';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeftRight, Bed, CalendarDays, ChevronDown, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, History, Hospital, LayoutDashboard, LogOut, Package, Pill, Receipt, RefreshCw, Search, Settings, Users, Wallet, type LucideIcon } from 'lucide-react';
@@ -52,45 +53,6 @@ interface Snapshot {
 }
 type Navigate = (page:string, patientId?:string) => void;
 
-function Dashboard({rows,pages,go,stats}:{rows:Row[];pages:string[];go:Navigate;stats:ReturnType<typeof overview>}) {
-  const metrics = {
-    patients:'Active patients', appointments:'Visits today', queue:'Waiting or called',
-    encounters:'Active encounters', beds:'Available beds', laboratory:'Pending tests',
-    prescriptions:'Open orders', inventory:'Stock alerts', equipment:'Equipment on loan', billing:'Unpaid invoices',
-  };
-  const names = new Map(rows.filter(r=>r.kind==='patient').map(r=>[r.id,r.name]));
-  const lists: Record<string,Row[]> = {
-    appointments:stats.appointments, queue:stats.queue, laboratory:stats.laboratory,
-    inventory:stats.inventory, prescriptions:stats.prescriptions, billing:stats.billing,
-  };
-  const columns: Record<string,string[]> = {
-    appointments:['time','patient','provider','status'], queue:['number','patient','status'],
-    laboratory:['patient','name','status'], inventory:['name','quantity','expiry'],
-    prescriptions:['patient','name','status'], billing:['patient','outstanding'],
-  };
-  return <>
-    <div className="mg-metrics">
-      {Object.entries(metrics).map(([key,title])=>{
-        if (!pages.includes(key)) return null;
-        const Icon=menu[key][1];
-        return <button key={key} onClick={()=>go(key)}>
-          <Icon size={18}/><span>{title}</span><strong>{stats[key as keyof typeof metrics].length}</strong>
-        </button>;
-      })}
-    </div>
-    {pages.includes('billing') && <h3>Outstanding balance · USD {(stats.balance / 100).toFixed(2)}</h3>}
-    <div className="mg-grid">
-      {Object.entries(lists).filter(([key])=>pages.includes(key)).map(([key,list])=>
-        <section key={key} className="mg-card">
-          <h3><button onClick={()=>go(key)}>{metrics[key as keyof typeof metrics]} →</button></h3>
-          <Table columns={columns[key]} rows={list.slice(0,6).map(r=>({...r,patient:names.get(r.patientId),
-            time:r.start && new Date(r.start).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),
-            outstanding:key==='billing' ? ((r.total-r.paid)/100).toFixed(2):''}))}/>
-        </section>)}
-    </div>
-  </>;
-}
-
 function Staff({staff,rows,run}:PageProps & {staff:Row[]}) {
   const people=Object.fromEntries(staff.filter(u=>u.status==='ACTIVE').map(u=>[u.user_id,u.display_name+' · '+u.username]));
   const local=(value:string)=>value && new Date(value).toLocaleString();
@@ -118,6 +80,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
   const [openGroup,setOpenGroup]=useState<string | null>(null);
   const [compact,setCompact]=useState(false);
   const [query,setQuery]=useState('');
+  const [target,setTarget]=useState<Row>();
   const [patientId,setPatientId]=useState('');
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
@@ -147,21 +110,35 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
   useEffect(()=>{
     setSnapshot(undefined);
     setDept(dept);
+    setTarget(undefined);
     setQuery('');
     setPatientId('');
     if(dept) void run('load',{});
     return ()=>{ sequence.current++; };
   },[dept]);
   const go:Navigate=(next,id='')=>{
+    setTarget(undefined);
     if(busy||!canLeave()) return;
     setPage(next);setPatientId(id);setQuery('');setError('');setNotice('');
     main.current?.scrollTo(0,0);
     main.current?.focus();
   };
+  useEffect(()=>{
+    if(!target) return;
+    const root=main.current;
+    const form=root?.querySelector<HTMLFormElement>(`[data-form="${target.focus}"]`);
+    const details=form?.closest("details");
+    if(details) details.open=true;
+    const element=target.focus==="search"?root?.querySelector<HTMLInputElement>("input[type=search]"):
+      form?.querySelector<HTMLElement>("input,select,textarea")??
+      (target.id?root?.querySelector<HTMLElement>(`[data-record="${CSS.escape(target.id)}"]`):null);
+    element?.scrollIntoView({block:"center"});
+    element?.focus({preventScroll:true});
+  },[target]);
   const links=Object.keys(menu).filter(k=>k==='dashboard'||snapshot?.pages.includes(k));
   const stats=overview(snapshot?.rows ?? []);
   const pending=pendingCounts(stats);
-  const props:PageProps|undefined=snapshot && {...snapshot,page,run,department:dept,patientId,
+  const props:PageProps|undefined=snapshot && {...snapshot,page,run,department:dept,patientId,recordId:target?.id,
     openMonitor:openMonitor ? id=>{if(canLeave()) openMonitor(id);} : undefined};
   const results=query.trim() ? snapshot?.rows.filter(r=>r.kind==='patient' &&
     [r.name,r.mrn,r.phone].join(' ').toLowerCase().includes(query.trim().toLowerCase())).slice(0,8) : undefined;
@@ -228,7 +205,13 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       <p className="mg-disclaimer">Synthetic demo only · Use fictional data. Monitoring alerts are not displayed here.</p>
       {(error || !dept) && <div role="alert">{error || 'No department assigned. Contact your administrator.'}</div>}
       {snapshot && props && links.includes(page) && <div key={dept+page+patientId}>
-        {page==='dashboard' ? <Dashboard {...snapshot} stats={stats} go={go}/> :
+        {page==='dashboard' ? <Dashboard {...snapshot} userId={session.user_id} displayName={session.display_name}
+          department={departments.find(d=>d.id===dept)?.name??dept}
+          navigate={(action,record)=>{
+            if (action.focus==='settings') {onAdmin();return;}
+            go(action.page,action.page==='patients'?record?.id:undefined);
+            setTarget({focus:action.focus,id:record?.encounterId&&action.page==='encounters'?record.encounterId:record?.id});
+          }}/> :
           page==='history' ? <>
             <h2>Department recovery</h2>
             <p>The last five checkpoints are stored on this device. Restoring also saves the current version. Activity history stays intact.</p>

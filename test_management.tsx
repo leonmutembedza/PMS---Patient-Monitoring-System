@@ -3,6 +3,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { overview, pendingCounts } from './src/management/dashboard';
 import { roleOverview } from './src/management/roleOverview';
+import { Dashboard } from './src/management/RoleDashboard';
 import { Form, Table } from './src/management/shared';
 Object.assign(globalThis, {React});
 
@@ -38,6 +39,13 @@ for(const role of Object.keys(roles)){
   assert.ok(actions.length>=2);
   for(const entry of [...cards,...panels,...actions]) assert.ok(roles[role].includes(entry.page));
   assert.equal(roleOverview([],role,'me',[],now).cards.length,0);
+  const html=renderToStaticMarkup(<Dashboard rows={fixtures} role={role} userId="me" displayName="Taylor"
+    department="Emergency" pages={roles[role]} navigate={()=>{}}/>);
+  assert.equal((html.match(/class="mg-stat"/g)??[]).length,4);
+  assert.equal((html.match(/mg-worklist/g)??[]).length,2);
+  assert.match(html,/Taylor/);
+  assert.match(html,/Emergency/);
+  if(!['ADMIN','ACCOUNTANT'].includes(role)) assert.doesNotMatch(html,/Revenue|invoice|cash flow|\$/);
 }
 assert.equal(summary('DOCTOR').cards[0].value,'1');
 assert.equal(summary('DOCTOR').cards[2].value,'0');
