@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeftRight, Bed, CalendarDays, ChevronDown, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, History, Hospital, LayoutDashboard, LogOut, Package, Pill, Receipt, RefreshCw, Search, Settings, Users, Wallet, type LucideIcon } from 'lucide-react';
 import type { UserSession } from '../types';
+import { Blocks, ContactRound, Stethoscope, Wrench, Landmark, ShieldCheck, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DEPARTMENTS } from '../components/Sidebar';
 import { Care } from './Care';
 import { Operations } from './Operations';
@@ -18,6 +19,10 @@ interface Props {
   openMonitor?: (id: string) => void;
 }
 
+const sections: Record<string,LucideIcon> = {
+  Workspace:Blocks, 'Patient care':ContactRound, Clinical:Stethoscope,
+  Operations:Wrench, Finance:Landmark, Administration:ShieldCheck,
+};
 const menu: Record<string,[string,LucideIcon,string]> = {
   dashboard: ['Overview',LayoutDashboard,'Workspace'],
   patients: ['Patients',Users,'Patient care'],
@@ -110,6 +115,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
   const [snapshot,setSnapshot]=useState<Snapshot>();
   const [page,setPage]=useState('dashboard');
   const [openGroup,setOpenGroup]=useState<string | null>(null);
+  const [compact,setCompact]=useState(false);
   const [query,setQuery]=useState('');
   const [patientId,setPatientId]=useState('');
   const [error,setError]=useState('');
@@ -152,7 +158,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
     openMonitor:openMonitor ? id=>{if(canLeave()) openMonitor(id);} : undefined};
   const results=query.trim() ? snapshot?.rows.filter(r=>r.kind==='patient' &&
     [r.name,r.mrn,r.phone].join(' ').toLowerCase().includes(query.trim().toLowerCase())).slice(0,8) : undefined;
-  return <div className="management">
+  return <div className="management" data-compact={compact}>
     <header>
       <strong><Hospital size={21}/> Patient Management</strong>
       <select aria-label="Department" value={dept} disabled={busy} onChange={e=>{
@@ -171,13 +177,21 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       <button aria-label="Sign out" title="Sign out" onClick={()=>canLeave() && onLogout()}><LogOut size={17}/></button>
     </header>
     <nav aria-label="Management">
+      <button className="mg-toggle" aria-label={compact?'Expand navigation':'Collapse navigation'}
+        title={compact?'Expand navigation':'Collapse navigation'} onClick={()=>setCompact(!compact)}>
+        {!compact && <span>Navigation</span>}
+        {compact ? <ChevronRight size={17}/> : <ChevronLeft size={17}/>}
+      </button>
       {[...new Set(links.map(key=>menu[key][2]))].map(group=>{
-        const expanded=openGroup===group;
+        const SectionIcon=sections[group];
+        const expanded=!compact && openGroup===group;
         const id='mg-group-'+group.replace(/ /g,'-');
         return <div key={group}>
-          <button className="mg-group" aria-expanded={expanded} aria-controls={id}
-            onClick={()=>setOpenGroup(expanded ? null : group)}>
-            {group}<ChevronDown size={15} aria-hidden="true"/>
+          <button className="mg-group" aria-expanded={expanded} aria-controls={id} title={group}
+            aria-label={group} data-current={menu[page][2]===group}
+            onClick={()=>{setCompact(false);setOpenGroup(expanded ? null : group);}}>
+            <SectionIcon size={18} aria-hidden="true"/>
+            <span>{group}</span><ChevronDown size={15} aria-hidden="true"/>
           </button>
           <div id={id} className="mg-section" inert={!expanded}>
             <div>

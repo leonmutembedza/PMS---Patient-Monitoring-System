@@ -39,7 +39,9 @@ async function smoke() {
     await check(()=>localStorage.getItem('pms-theme')===theme,'Theme '+theme);
   }
   const groups = Array.from(document.querySelectorAll('.management nav button[aria-expanded]'));
-  const pages = Array.from(document.querySelectorAll('.management nav button:not([aria-expanded])'));
+  const pages = Array.from(document.querySelectorAll('.mg-section button'));
+  const icons = groups.map(b=>b.querySelector('svg').outerHTML);
+  if(new Set(icons).size!==6) throw Error('Missing distinct section icons');
   const onlyOpen = active => groups.every(group =>
     group.getAttribute('aria-expanded') === String(group===active) &&
     document.getElementById(group.getAttribute('aria-controls')).inert === (group!==active));
@@ -70,6 +72,10 @@ async function smoke() {
   await check(()=>onlyOpen(null),'Collapse active section');
   document.querySelectorAll('.mg-section').forEach(el=>el.getAnimations().forEach(a=>a.finish()));
   await check(()=>pages.every(b=>b.closest('.mg-section').offsetHeight===0),'Collapsed height');
+  document.querySelector('[aria-label="Collapse navigation"]').click();
+  await check(()=>document.querySelector('[data-compact=true]') && onlyOpen(null),'Compact navigation');
+  groups[1].click();
+  await check(()=>document.querySelector('[data-compact=false]') && onlyOpen(groups[1]),'Expand by icon');
   find('Switch workspace').click();
   await check(()=>find('Open monitoring') && find('Open management'),'Switch failed');
   document.body.dataset.result='passed';

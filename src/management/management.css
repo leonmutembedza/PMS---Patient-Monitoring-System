@@ -1,5 +1,6 @@
 .management {
-  height:100dvh; display:grid; grid-template: auto 1fr / 210px minmax(0,1fr);
+  height:100dvh; display:grid; grid-template: auto 1fr / 222px minmax(0,1fr);
+  transition:grid-template-columns 200ms ease;
   background:var(--background); color:var(--foreground); font-size:14px; line-height:1.55;
 }
 .management header, .mg-heading, .mg-actions, .mg-search, .management header strong {
@@ -33,6 +34,18 @@
 .mg-section > div { min-height:0; overflow:hidden; padding-left:8px; }
 .mg-section button:focus-visible { outline-offset:-3px; }
 .management nav button { width:100%; justify-content:flex-start; background:transparent; border-color:transparent; gap:11px; }
+.management nav button.mg-toggle { justify-content:space-between; height:52px; color:var(--sidebar-muted); }
+.mg-toggle span { text-transform:uppercase; font-weight:600; font-size:11px; }
+.mg-group span { flex:1; text-align:left; white-space:nowrap; }
+.mg-group[data-current=true] { color:var(--sidebar-primary); }
+.management nav svg { flex-shrink:0; }
+.management[data-compact=true] nav :is(.mg-toggle,.mg-group) { justify-content:center; padding-inline:0; min-width:42px; }
+.management[data-compact=true] .mg-group :is(span,svg:last-child) { display:none; }
+.management[data-compact=true] .mg-section { width:0; }
+@media(min-width:901px) {
+  .management[data-compact=true] { grid-template-columns:68px minmax(0,1fr); }
+  .management nav { overflow-x:hidden; }
+}
 .management main { overflow:auto; min-width:0; padding:clamp(16px,2.4vw,36px); }
 .management main > * { max-width:1500px; margin-inline:auto; }
 .mg-heading h1 { font-size:26px; letter-spacing:-.03em; font-weight:650; margin-right:auto; }
@@ -74,6 +87,8 @@
   .management { grid-template:auto auto 1fr / minmax(0,1fr); }
   .management nav { display:flex; padding:6px; overflow:auto; white-space:nowrap; }
   .management nav > div { flex-shrink:0; }
+  .management nav button.mg-toggle { width:auto; flex:none; height:42px; }
+  .mg-toggle span { display:none; }
   .mg-section > div { padding:0; }
   .management nav button.mg-group { margin:0; }
   .mg-user { display:none; }
