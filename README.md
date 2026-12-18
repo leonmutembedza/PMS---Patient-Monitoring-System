@@ -1,4 +1,23 @@
-# PMS — Patient Monitoring System
+# PMS — Patient Monitoring and Patient Management
+
+After sign-in, choose a workspace. Both share the same light, dark and Liquid Glass appearance settings. Use **Switch workspace** to return to the selector. Monitoring simulation continues independently. Alerts are visible only inside monitoring.
+
+## Management demo
+
+Use fictional data only. This single-workstation demonstration grants management access by staff role and department. Administrators can exercise all workflows. Reception handles registration, scheduling and queues. Clinical staff manage encounters and admissions. Pharmacy, laboratory, coordinator and accounting accounts have task-specific views.
+
+1. Choose a department. Register a fictional patient or select a seeded example.
+2. Set provider availability and book a half-hour visit, or check in a walk-in from Waiting room.
+3. Call the patient and start a consultation in Encounters. Record notes and sign drafts. Document uploads accept UTF-8 text up to 32 KiB.
+4. Assign a bed and optionally link a synthetic monitor. Open monitoring from the patient chart. A link points to a separate simulation scenario. Registration never generates observations.
+5. Receive stock before placing an order. Dispense before recording administration. Lab collection, result entry, verification and amendments are separate actions.
+6. Create a service before invoicing. Each invoice covers one service with quantity in USD. Payments, insurance statuses and adjustments are manual. Reports and receipts export JSON.
+
+The management store is `pms-management-demo.sqlite3` in Tauri's app data directory. Each department owns its own versioned snapshot. A stale write requires refresh. Transfers stay within a department. There is no shared server, automated payment processing or external clinical integration. Management records are excluded from monitoring AI requests.
+
+**Recovery** — Administrators can save and restore the last five department checkpoints in Activity. Restoring preserves the current state as an undo point and retains activity history. For a separate backup, close PMS, copy the entire app data directory to a protected location and verify the copy. To recover, close PMS, preserve the current directory and restore the complete matching backup before reopening. Check roles, department scope and record counts. Checkpoints alone cannot recover a lost device.
+
+Run `npm test` and `npm run build`, then `node scripts/test-workspaces.mjs` for the headless smoke test. Set `PMS_BROWSER` to a Chromium-compatible executable if needed. The smoke test uses synthetic IPC responses. Native login, external integrations, accessibility and installed bundle checks require separate release validation.
 
 PMS is a Tauri 2 desktop application with a React/TypeScript frontend and a Rust simulation backend. It presents ICU-style patient monitoring data, vital signs, laboratory results, medications, alerts, NEWS2 scoring, and estimated SOFA information.
 
