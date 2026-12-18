@@ -12,6 +12,10 @@ Administrators can open Settings from the workspace selector, the monitoring acc
 
 ## Management demo
 
+Overview shows four metrics and two short work lists for the signed-in role and selected department. Select a metric to inspect matching records. To populate personal clinical lists, an administrator opens **Patients → View chart → Care assignments** and selects an active clinician in that department. Assignments filter personal metrics and do not grant department access. Appointment schedules remain department-wide because provider names are free text.
+
+Appointments and daily clinical activity use the workstation calendar. Financial reports and expiry dates use UTC. Revenue counts receipts less refunds. The occupancy percentage uses all configured beds, including beds awaiting cleaning. An em dash indicates missing capacity.
+
 Use fictional data only. This single-workstation demonstration grants management access by staff role and department. Administrators can exercise all workflows. Reception handles registration, scheduling and queues. Clinical staff manage encounters and admissions. Pharmacy, laboratory, coordinator and accounting accounts have task-specific views.
 
 1. Choose a department. Register a fictional patient or select a seeded example.

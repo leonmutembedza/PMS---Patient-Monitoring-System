@@ -95,6 +95,7 @@
 .mg-worklist button.mg-record { width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto auto; text-align:left; margin-top:5px; background:transparent; border-color:transparent; border-top-color:var(--border); padding:11px 6px; overflow-wrap:anywhere; }
 .mg-worklist button.mg-record:hover { background:var(--accent); }
 .mg-record span:nth-child(2), .mg-record small, .mg-stat small { display:block; color:var(--muted-foreground); font-size:12px; }
+.mg-record progress { display:block; width:95%; height:6px; margin-top:5px; accent-color:var(--primary); }
 .management header strong svg { color:var(--primary); }
 .mg-table { overflow:auto; padding:0; }
 .mg-table table { width:100%; border-collapse:collapse; text-align:left; font-size:13px; }

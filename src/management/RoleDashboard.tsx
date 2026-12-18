@@ -21,6 +21,7 @@ function describe(r:Row){
   switch(r.kind){
     case 'ward': return r.occupied+' / '+r.total+' occupied';
     case 'payment': case 'expense': case 'day': return money(r.amount);
+    case 'dispense': return 'Dispensed';
     case 'invoice': return money(r.total-r.paid)+' due';
     case 'appointment': return new Date(r.start).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+' · '+r.status;
     case 'batch': return r.quantity+' left · Expires '+r.expiry;
@@ -47,6 +48,7 @@ export function Dashboard({rows,pages,role,userId,displayName,department,navigat
   const date=now.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'});
   function list(item:Summary,full=false){
     const shown=full?item.rows:item.rows.slice(0,5);
+    const largestDay=shown.reduce((max,d)=>d.kind==='day'?Math.max(max,Math.abs(d.amount)):max,1);
     return <section className="mg-card mg-worklist" key={item.title}>
       <div className="mg-list-heading">
         <h3>{item.title}</h3>
@@ -61,7 +63,11 @@ export function Dashboard({rows,pages,role,userId,displayName,department,navigat
         const subtitle=patient && (r.name||r.service||r.category||r.reason);
         return <button key={r.id??i} className="mg-record" disabled={!pages.includes(page)}
           onClick={()=>navigate({page,label:item.title},r)}>
-          <span>{title}{subtitle && <small>{subtitle}</small>}</span>
+          <span>{title}{subtitle && <small>{subtitle}</small>}
+            {r.kind==='ward' && <progress aria-label={r.name+' occupied beds'} value={r.occupied} max={r.total}/>}
+            {r.kind==='day' && <progress aria-label={r.name+' absolute receipts'} value={Math.abs(r.amount)}
+              max={largestDay}/>}
+          </span>
           <span>{describe(r)}</span><ChevronRight size={15}/>
         </button>;
       })}
