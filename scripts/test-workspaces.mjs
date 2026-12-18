@@ -25,7 +25,8 @@ async function smoke() {
       if(command==='management_command') return {
         version:0,role:'ADMIN',monitorPatients:{},activity:[],checkpoints:[],staff:[],
         pages:['patients','appointments','queue','encounters','beds','prescriptions','laboratory','inventory','equipment','billing','expenses','reports','staff','history'],
-        rows:[{id:'p',kind:'patient',name:'Demo patient',mrn:'DEMO-1',status:'Active'}],
+        rows:[{id:'p',kind:'patient',name:'Demo patient',mrn:'DEMO-1',status:'Active'},
+          {id:'r',kind:'result',labId:'l',patientId:'p',at:'2026-01-03T11:00:00Z',name:'Example',value:'7',units:'units',stage:'Reported'}],
       };
       throw Error('Unexpected IPC '+command);
     }
@@ -39,6 +40,15 @@ async function smoke() {
   }
   const pages = Array.from(document.querySelectorAll('.management nav button'));
   if(pages.length!==15) throw Error('Missing destinations');
+  const search=document.querySelector('[aria-label="Find a patient"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(search,'DEMO-1');
+  search.dispatchEvent(new Event('input',{bubbles:true}));
+  await check(()=>find('Demo patient'),'Global search');
+  find('Demo patient').click();
+  await check(()=>find('Timeline'),'Chart navigation');
+  find('Timeline').click();
+  await check(()=>document.body.textContent.includes('2026-01-03T11:00:00Z') &&
+    document.body.textContent.includes('Example · 7 · units · Reported'),'Timeline');
   for(const button of pages) {
     button.click();
     await check(()=>document.querySelector('main h1')?.textContent===button.textContent,'Navigation '+button.textContent);

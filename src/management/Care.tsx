@@ -37,8 +37,10 @@ function Profile({rows, run, openMonitor, patient, role, monitorPatients}: PageP
       </button>}
     </> : <Table columns={['when', 'kind', 'detail', 'status']}
       rows={related.filter(r => tab === 'Timeline' || r.kind === tabs[tab]).map(r => ({
-        ...r, when: String(r.created || r.arrived || r.start || r.date || ''),
-        detail: r.kind === 'invoice' ? '$' + (r.total / 100).toFixed(2) : r.name || r.reason || r.provider || r.text || r.event || '',
+        ...r, when: String(r.at || r.created || r.arrived || r.start || r.date || ''),
+        detail: r.kind === 'invoice' ? '$' + (r.total / 100).toFixed(2) :
+          r.kind === 'result' ? [r.name,r.value,r.units,r.stage].filter(Boolean).join(' · ') :
+          r.name || r.reason || r.provider || r.text || r.event || '',
       })).sort((a,b) => b.when.localeCompare(a.when))} />}
   </section>;
 }
