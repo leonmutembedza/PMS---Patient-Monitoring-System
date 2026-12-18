@@ -10,7 +10,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use uuid::Uuid;
 
-pub const DEPARTMENT_IDS: [&str; 7] = ["ICU", "ED", "WARD", "SURG", "CARD", "NEURO", "OTHER"];
+#[derive(Debug, Clone, Serialize)]
+pub struct Department {
+    pub id: String,
+    pub name: String,
+}
 
 #[derive(Debug, Error)]
 pub enum AuthError {
@@ -34,6 +38,14 @@ pub enum AuthError {
     UnknownRole,
     #[error("select at least one valid department")]
     InvalidDepartments,
+    #[error("use a 1–16 character code starting with a letter (A–Z, 0–9, - or _) and a name up to 80 characters")]
+    InvalidDepartmentDetails,
+    #[error("department code or name is already in use. Restore an archived department with its original code and name")]
+    DepartmentConflict,
+    #[error("reassign staff before deleting this department")]
+    DepartmentAssigned,
+    #[error("keep at least one active department")]
+    LastDepartment,
     #[error("you cannot delete your own account")]
     CannotDeleteSelf,
     #[error("another administrator must change your access")]
@@ -136,11 +148,6 @@ impl AuthStore {
                  role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
                  PRIMARY KEY(user_id, role_id)
              );
-             CREATE TABLE IF NOT EXISTS user_departments (
-                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                 department_id TEXT NOT NULL CHECK(department_id IN ('ICU','ED','WARD','SURG','CARD','NEURO','OTHER')),
-                 PRIMARY KEY(user_id, department_id)
-             );
              CREATE TABLE IF NOT EXISTS role_permissions (
                  role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
                  permission_id TEXT NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
@@ -156,19 +163,118 @@ impl AuthStore {
                  created_at TEXT NOT NULL
              );",
         )?;
-        self.seed_existing_user_departments()?;
+        self.initialize_departments()?;
         self.seed_role_permissions()?;
         Ok(())
     }
 
-    fn seed_existing_user_departments(&self) -> Result<(), AuthError> {
-        self.connection.execute(
-            "INSERT OR IGNORE INTO user_departments(user_id, department_id)
-             SELECT u.id, d.department_id FROM users u
-             CROSS JOIN (SELECT 'ICU' AS department_id UNION ALL SELECT 'ED' UNION ALL SELECT 'WARD' UNION ALL SELECT 'SURG' UNION ALL SELECT 'CARD' UNION ALL SELECT 'NEURO' UNION ALL SELECT 'OTHER') d
-             WHERE NOT EXISTS (SELECT 1 FROM user_departments existing WHERE existing.user_id = u.id)",
-            [],
+    fn initialize_departments(&mut self) -> Result<(), AuthError> {
+        let tx = self.connection.transaction()?;
+        let exists = |table: &str| tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+            [table], |r| r.get::<_, bool>(0),
+        );
+        if exists("departments")? {
+            return Ok(());
+        }
+        // The original assignment table constrained codes with a fixed CHECK list.
+        let legacy = exists("user_departments")?;
+        if legacy {
+            tx.execute_batch("ALTER TABLE user_departments RENAME TO legacy_assignments")?;
+        }
+        tx.execute_batch(
+            "CREATE TABLE departments (
+                 id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+                 active INTEGER NOT NULL DEFAULT 1
+             );
+             INSERT INTO departments(id, name) VALUES
+                 ('ICU','Intensive Care Unit'), ('ED','Emergency Department'),
+                 ('WARD','General Medical Ward'), ('SURG','Surgical Inpatient Ward'),
+                 ('CARD','Cardiovascular Care Unit'), ('NEURO','Neurological Care Unit'),
+                 ('OTHER','Other Hospital Units');
+             CREATE TABLE user_departments (
+                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                 department_id TEXT NOT NULL REFERENCES departments(id),
+                 PRIMARY KEY(user_id, department_id)
+             );"
         )?;
+        if legacy {
+            tx.execute_batch(
+                "INSERT INTO user_departments SELECT user_id, department_id FROM legacy_assignments;
+                 DROP TABLE legacy_assignments;"
+            )?;
+        } else {
+            // Only users predating department assignments receive the initial defaults.
+            tx.execute_batch("INSERT INTO user_departments SELECT u.id,d.id FROM users u CROSS JOIN departments d")?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn departments(&self) -> Result<Vec<Department>, AuthError> {
+        let mut stmt = self.connection.prepare("SELECT id,name FROM departments WHERE active ORDER BY rowid")?;
+        Ok(stmt.query_map([], |row| Ok(Department { id: row.get(0)?, name: row.get(1)? }))?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn active_ids(&self) -> Result<Vec<String>, AuthError> {
+        Ok(self.departments()?.into_iter().map(|d| d.id).collect())
+    }
+
+    fn validate_departments(&self, departments: &[String]) -> Result<(), AuthError> {
+        let active = self.active_ids()?;
+        if departments.is_empty() || departments.iter().any(|d| !active.contains(d)) {
+            return Err(AuthError::InvalidDepartments);
+        }
+        Ok(())
+    }
+
+    pub fn add_department(&mut self, id: &str, name: &str) -> Result<(), AuthError> {
+        let id = id.trim().to_ascii_uppercase();
+        let name = name.trim();
+        if id.len() > 16 || !id.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            || name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control)
+        {
+            return Err(AuthError::InvalidDepartmentDetails);
+        }
+        let tx = self.connection.unchecked_transaction()?;
+        let changed = tx.execute(
+            "INSERT OR IGNORE INTO departments(id,name) VALUES(?1,?2)
+             ON CONFLICT(id) DO UPDATE SET active=1
+             WHERE active=0 AND name COLLATE BINARY=excluded.name",
+            params![id,name],
+        )?;
+        if changed != 1 {
+            return Err(AuthError::DepartmentConflict);
+        }
+        self.record_security_event("ADD_DEPARTMENT","departments",&id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_department(&mut self, id: &str) -> Result<(), AuthError> {
+        let tx = self.connection.unchecked_transaction()?;
+        let active = self.active_ids()?;
+        if !active.iter().any(|code| code == id) {
+            return Err(AuthError::InvalidDepartments);
+        }
+        if active.len() == 1 {
+            return Err(AuthError::LastDepartment);
+        }
+        let assigned: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM user_departments d WHERE department_id=?1
+             AND NOT EXISTS(SELECT 1 FROM user_roles u JOIN roles r ON r.id=u.role_id
+                            WHERE u.user_id=d.user_id AND r.name='ADMIN'))",
+            [id], |r| r.get(0),
+        )?;
+        if assigned {
+            return Err(AuthError::DepartmentAssigned);
+        }
+        tx.execute("UPDATE departments SET active=0 WHERE id=?1", [id])?;
+        tx.execute("DELETE FROM user_departments WHERE department_id=?1", [id])?;
+        self.record_security_event("ARCHIVE_DEPARTMENT","departments",id)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -278,7 +384,7 @@ impl AuthStore {
             "INSERT INTO user_roles(user_id, role_id) VALUES (?1, ?2)",
             params![user_id, role_id],
         )?;
-        self.insert_user_departments(&user_id, &DEPARTMENT_IDS.map(str::to_string))?;
+        self.insert_user_departments(&user_id, &self.active_ids()?)?;
         self.record_audit(
             Some(&user_id),
             "BOOTSTRAP_ADMIN",
@@ -426,7 +532,7 @@ impl AuthStore {
         if password.chars().count() < 12 {
             return Err(AuthError::WeakPassword);
         }
-        validate_departments(departments)?;
+        self.validate_departments(departments)?;
         let role_id: String = self
             .connection
             .query_row(
@@ -456,7 +562,7 @@ impl AuthStore {
         )?;
         let roles = vec![role.to_uppercase()];
         let effective_departments = if roles.iter().any(|role| role == "ADMIN") {
-            DEPARTMENT_IDS.map(str::to_string).to_vec()
+            self.active_ids()?
         } else {
             departments.to_vec()
         };
@@ -503,7 +609,7 @@ impl AuthStore {
         user_id: &str,
         departments: &[String],
     ) -> Result<(), AuthError> {
-        validate_departments(departments)?;
+        self.validate_departments(departments)?;
         let actor_id = self.current_session.as_ref().map(|session| session.user_id.clone());
         let transaction = self.connection.transaction()?;
         transaction.execute("DELETE FROM user_departments WHERE user_id = ?1", [user_id])?;
@@ -674,7 +780,7 @@ impl AuthStore {
         roles: &[String],
     ) -> Result<Vec<String>, AuthError> {
         if roles.iter().any(|role| role == "ADMIN") {
-            return Ok(DEPARTMENT_IDS.map(|department| department.to_string()).to_vec());
+            return self.active_ids();
         }
         self.user_departments(user_id)
     }
@@ -724,17 +830,6 @@ fn now_epoch_seconds() -> u64 {
 
 fn session_is_expired(session: &UserSession) -> bool {
     now_epoch_seconds() >= session.expires_at
-}
-
-fn validate_departments(departments: &[String]) -> Result<(), AuthError> {
-    if departments.is_empty()
-        || departments
-            .iter()
-            .any(|department| !DEPARTMENT_IDS.contains(&department.as_str()))
-    {
-        return Err(AuthError::InvalidDepartments);
-    }
-    Ok(())
 }
 
 fn hash_password(password: &str) -> Result<String, AuthError> {
@@ -830,6 +925,56 @@ mod tests {
                 .roles,
             vec!["ADMIN"]
         );
+    }
+
+    #[test]
+    fn department_directory_preserves_access_and_archives_across_restart() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store.bootstrap_admin("admin", "correct horse battery", "Admin").unwrap();
+        store.login("admin", "correct horse battery").unwrap();
+        for (code, name) in [("", "Test"), ("1X", "Bad"), ("LONG CODE", "Bad"), ("X", " ")] {
+            assert!(matches!(store.add_department(code, name), Err(AuthError::InvalidDepartmentDetails)));
+        }
+        store.add_department(" ortho ", "Orthopedics").unwrap();
+        assert!(store.has_department_access("ORTHO"));
+        assert!(store.add_department("ORTHO", "Other").is_err());
+        assert!(store.add_department("AA", "orthopedics").is_err());
+        let user = store.create_user("test", "correct horse battery", "NURSE", &["ORTHO".into()]).unwrap();
+        assert!(matches!(store.delete_department("ORTHO"), Err(AuthError::DepartmentAssigned)));
+        store.set_user_departments(&user.user_id, &["ED".into()]).unwrap();
+        store.delete_department("ORTHO").unwrap();
+        store.delete_department("ICU").unwrap();
+        store.initialize_schema().unwrap();
+        assert!(!store.has_department_access("ICU"));
+        assert!(!store.has_department_access("ORTHO"));
+        assert!(store.set_user_departments(&user.user_id, &["ORTHO".into()]).is_err());
+        assert!(store.add_department("ORTHO", "New unit").is_err());
+        store.add_department("ORTHO", "Orthopedics").unwrap();
+        assert_eq!(store.user_departments(&user.user_id).unwrap(), vec!["ED"]);
+        assert_eq!(store.list_audit_events(1).unwrap()[0].action, "ADD_DEPARTMENT");
+        for id in store.active_ids().unwrap() {
+            if id != "ED" {
+                store.delete_department(&id).unwrap();
+            }
+        }
+        assert!(matches!(store.delete_department("ED"), Err(AuthError::LastDepartment)));
+    }
+
+    #[test]
+    fn legacy_assignments_survive_directory_migration() {
+        let mut store = AuthStore::in_memory().unwrap();
+        store.connection.execute_batch(
+            "DROP TABLE user_departments;
+             DROP TABLE departments;
+             CREATE TABLE user_departments(user_id TEXT, department_id TEXT CHECK(department_id IN ('ED','ICU')));
+             INSERT INTO users VALUES('u','nurse','Nurse','unused','ACTIVE','now');
+             INSERT INTO user_departments VALUES('u','ED');"
+        ).unwrap();
+        store.initialize_schema().unwrap();
+        assert_eq!(store.user_departments("u").unwrap(), vec!["ED"]);
+        store.add_department("TEST", "New department").unwrap();
+        store.set_user_departments("u", &["TEST".into()]).unwrap();
+        assert_eq!(store.user_departments("u").unwrap(), vec!["TEST"]);
     }
 
     #[test]
