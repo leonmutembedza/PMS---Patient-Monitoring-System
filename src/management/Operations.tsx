@@ -1,3 +1,4 @@
+import { Reminders } from './Reminders';
 import {type PageProps, type Row, Form, Table} from './shared';
 
 function options(rows:Row[], label:(r:Row)=>string) {
@@ -6,6 +7,38 @@ function options(rows:Row[], label:(r:Row)=>string) {
 
 export function Operations(props:PageProps) {
   const {page, rows, run} = props;
+  if (page==='reminders') return <Reminders {...props}/>;
+  const people=Object.fromEntries((props.staff??[]).filter(s=>s.status==='ACTIVE')
+    .map(s=>[s.user_id,s.display_name+' · '+s.username]));
+  if (page==='tasks') {
+    const tasks=rows.filter(r=>r.kind==='task').sort((a,b)=>Number(a.status==='Completed')-Number(b.status==='Completed')||a.due.localeCompare(b.due));
+    return <>
+      <Form title="Assign a task" fields={{name:'text',staffId:people,due:'date'}} submit="Create task" onSave={d=>run('tasks.create',d)}/>
+      <h2>Department tasks</h2>
+      <Table rows={tasks} columns={['name','assignee','due','status']} actions={r=>r.status==='Open'?
+        <button onClick={()=>run('tasks.complete',{id:r.id})}>Complete</button>:
+        <button onClick={()=>run('tasks.reopen',{id:r.id})}>Reopen</button>}/>
+    </>;
+  }
+  if (page === 'courses') {
+    const courses=rows.filter(r=>r.kind==='course');
+    const enrollments=rows.filter(r=>r.kind==='enrollment');
+    return <>
+      <p>Department training register · Local demo only. No external enrollment or CPD credits.</p>
+      <div className="mg-grid">
+        <Form title="Create course" fields={{name:'text',format:['Masterclass','Research review','Case study','Practical']}}
+          onSave={data=>run('courses.create',data)}/>
+        {courses.length>0 && <Form title="Enroll staff" fields={{courseId:options(courses,r=>r.name),staffId:people}}
+          submit="Enroll" onSave={data=>run('courses.enroll',data)}/>}
+      </div>
+      <h2>Course catalog</h2>
+      <Table rows={courses.map(c=>({...c,enrolled:enrollments.filter(e=>e.courseId===c.id).length}))}
+        columns={['name','format','enrolled']}/>
+      <h2>Course enrollment</h2>
+      <Table rows={enrollments} columns={['learner','name','created','status','completed']}
+        actions={r=>r.status==='Enrolled' && <button onClick={()=>run('courses.complete',{id:r.id})}>Mark complete</button>}/>
+    </>;
+  }
   if (page === 'inventory') {
     const batches = rows.filter(r=>r.kind==='batch');
     return <>

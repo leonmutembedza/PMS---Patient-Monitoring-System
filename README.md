@@ -4,23 +4,27 @@ After sign-in, choose a workspace. Both share the same light, dark and Liquid Gl
 
 ## Settings
 
-Administrators can open Settings from the workspace selector, the monitoring account menu or the management header.
+Administrators can open Settings from the workspace selector, the monitoring account menu or the management sidebar.
 
-- **Governance** manages staff accounts, roles, department assignments and audit history. Shift scheduling remains under Operations in management.
+- **Governance** manages staff accounts, roles, department assignments and audit history. Shift scheduling is under **Staff → Staff & shifts** in management.
 - **Department Management** adds hospital units to both workspaces. Use a short code beginning with a letter. Deletion archives a unit and keeps its records. Reassign non-admin staff first, including suspended users. At least one department must remain. Enter the original code and name to restore a unit.
 - **Connectivity** saves offline test gateway profiles for HL7 v2 / MLLP or FHIR REST. Choose a department, enter a fictional device label, test host and port, and review the TLS setting. Do not enter credentials or patient information. Saving does not contact equipment, verify connectivity or import measurements.
 
 ## Management demo
 
-Overview shows four metrics and two short work lists for the signed-in role and selected department. Select a metric to inspect matching records. To populate personal clinical lists, an administrator opens **Patients → View chart → Care assignments** and selects an active clinician in that department. Assignments filter personal metrics and do not grant department access. Appointment schedules remain department-wide because provider names are free text.
+Dashboard Overview shows four metrics and two work lists for the signed-in role and selected department. Select a metric to inspect matching records. The administrator sees patient totals including archived charts, today's appointments excluding cancellations and no-shows, course enrollments including completions, and monthly receipts after refunds. The seven-day charts show daily registrations, visits, enrollments and receipts. Seed patients lack registration times and are excluded from the registration trend.
+
+Use the search filter to find patients, medical record metadata, appointments, prescriptions and courses within the current role and department. Press Enter to open the first result or Escape to clear. To populate personal clinical lists, an administrator opens **Patients → Patient directory → View chart → Care assignments** and selects an active clinician in that department. Assignments filter personal metrics and do not grant department access. Appointment schedules remain department-wide because provider names are free text.
+
+Administrators can assign, complete and reopen department **Tasks**, create **Courses**, enroll active staff and record completion. These are local training records without accreditation. **Appointment reminders** stores a single schedule, channel selection, templates and preferences per department. The preview uses fictional values and displays lead times at or above the cutoff. Audience and stop rules are saved for reference only. No scheduler runs and no messages are sent. These records are part of the same versioned department checkpoints as patient records.
 
 Appointments and daily clinical activity use the workstation calendar. Financial reports and expiry dates use UTC. Revenue counts receipts less refunds. The occupancy percentage uses all configured beds, including beds awaiting cleaning. An em dash indicates missing capacity.
 
 Use fictional data only. This single-workstation demonstration grants management access by staff role and department. Administrators can exercise all workflows. Reception handles registration, scheduling and queues. Clinical staff manage encounters and admissions. Pharmacy, laboratory, coordinator and accounting accounts have task-specific views.
 
 1. Choose a department. Register a fictional patient or select a seeded example.
-2. Set provider availability and book a half-hour visit, or check in a walk-in from Waiting room.
-3. Call the patient and start a consultation in Encounters. Record notes and sign drafts. Document uploads accept UTF-8 text up to 32 KiB.
+2. Open **Appointments → Calendar** for the monthly schedule. Choose a day to see visit details, or use Week, List or Awaiting confirmation. List includes cancelled visits and no-shows. Use **Set schedule** to add provider hours. Under **Book appointment**, search by name or MRN, choose the date and provider, then select an available half-hour slot. Walk-ins use **Patients → Waiting room**.
+3. Call the patient and start a consultation in **Medical Record → Consultations**. For roles with encounter access, **Patients → Out Patients** lists open consultations and **In Patients** lists active admissions. Review the visit to create a note or fill the four SOAP fields. Both produce drafts for signing. Document uploads accept UTF-8 text up to 32 KiB.
 4. Assign a bed and optionally link a synthetic monitor. Open monitoring from the patient chart. A link points to a separate simulation scenario. Registration never generates observations.
 5. Receive stock before placing an order. Dispense before recording administration. Lab collection, result entry, verification and amendments are separate actions.
 6. Create a service before invoicing. Each invoice covers one service with quantity in USD. Payments, insurance statuses and adjustments are manual. Reports and receipts export JSON.

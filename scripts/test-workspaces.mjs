@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 
 async function smoke() {
   const wait = () => new Promise(resolve => setTimeout(resolve, 50));
-  const find = text => Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes(text));
+  const find = text => Array.from(document.querySelectorAll('button')).find(b => !b.closest('[inert],dialog:not([open])') && b.textContent.includes(text));
   async function check(condition, message) {
     for(let i=0;i<30;i++) {
       if(condition()) return;
@@ -16,6 +16,8 @@ async function smoke() {
     }
     throw Error(message);
   }
+  const at=(h,m=0)=>{const date=new Date();date.setHours(h,m,0,0);return date.toISOString();};
+  const bookings=[{kind:'appointment',id:'a',patientId:'p',provider:'Demo provider',status:'Scheduled',start:at(9)}];
   let directory=[{id:'ICU',name:'Intensive Care Unit'},{id:'ED',name:'Emergency Department'}];
   window.__TAURI_INTERNALS__ = {
     async invoke(command,args) {
@@ -29,10 +31,16 @@ async function smoke() {
         session_id:'test', expires_at:Date.now()/1000+3600, display_name:'Test admin',
         roles:['ADMIN'], departments:['ICU','ED'], permissions:['management:read','monitoring:read','administration:manage'],
       };
+      if(command==='management_command'&&args.action==='appointments.book') {
+        if(args.data.start!==at(9,30)||args.data.patientId!=='p'||args.data.provider!=='Demo provider')
+          throw Error('Incorrect booking data');
+        bookings.push({...args.data,id:'booked',status:'Scheduled',kind:'appointment'});
+      }
       if(command==='management_command') return {
         version:0,role:'ADMIN',monitorPatients:{},activity:[],checkpoints:[],staff:[],
-        pages:['patients','appointments','queue','encounters','beds','prescriptions','laboratory','inventory','equipment','billing','expenses','reports','staff','history'],
+        pages:['patients','appointments','queue','encounters','beds','prescriptions','laboratory','inventory','equipment','billing','expenses','reports','staff','history','courses','tasks','reminders'],
         rows:[{id:'p',kind:'patient',name:'Demo patient',mrn:'DEMO-1',status:'Active'},
+          ...bookings,{kind:'availability',id:'hours',provider:'Demo provider',start:at(9),end:at(11)},
           {kind:'invoice',id:'inv',patientId:'p',total:100,paid:0},
           {id:'r',kind:'result',labId:'l',patientId:'p',at:'2026-01-03T11:00:00Z',name:'Example',value:'7',units:'units',stage:'Reported'}],
       };
@@ -41,17 +49,17 @@ async function smoke() {
   };
   await check(()=>find('Open monitoring') && find('Open management'), 'Workspace selector missing');
   find('Open management').click();
-  await check(()=>find('Active patients'),'Dashboard missing');
+  await check(()=>find('Total Patients'),'Dashboard missing');
   if(document.querySelectorAll('.mg-metrics button').length!==4 || document.querySelectorAll('.mg-worklist').length!==2)
     throw Error('Dashboard density');
-  find('Active patients').click();
+  find('Total Patients').click();
   await check(()=>find('Demo patient'),'Patient drill-down');
   find('Back to overview').click();
   await check(()=>find('Register patient'),'Patient shortcut');
   find('Register patient').click();
   await check(()=>document.activeElement?.name==='name','Registration form focus');
-  find('Overview').click();
-  await check(()=>find('Active patients'),'Return to dashboard');
+  find('Dashboard').click();
+  await check(()=>find('Total Patients'),'Return to dashboard');
   find('Settings').click();
   await check(()=>find('Governance') && find('Add staff'),'Governance');
   find('Department Management').click();
@@ -59,7 +67,7 @@ async function smoke() {
   document.querySelector('input[name=id]').value='ORTHO';
   document.querySelector('input[name=name]').value='Orthopedics';
   find('Add department').click();
-  const ortho=()=>document.querySelector('.management option[value=ORTHO]');
+  const ortho=()=>document.querySelector('.management button[value=ORTHO]');
   await check(()=>ortho()?.textContent==='Orthopedics','Department added');
   document.querySelector('[aria-label="Delete Orthopedics"]').click();
   await check(()=>find('Confirm deletion'),'Deletion confirmation');
@@ -85,18 +93,13 @@ async function smoke() {
     document.querySelector('[aria-label^="Appearance:"]').click();
     await check(()=>localStorage.getItem('pms-theme')===theme,'Theme '+theme);
   }
-  const groups = Array.from(document.querySelectorAll('.management nav button[aria-expanded]'));
-  const pages = Array.from(document.querySelectorAll('.mg-section button'));
-  const icons = groups.map(b=>b.querySelector('svg').outerHTML);
-  if(new Set(icons).size!==6) throw Error('Missing distinct section icons');
-  const onlyOpen = active => groups.every(group =>
-    group.getAttribute('aria-expanded') === String(group===active) &&
-    document.getElementById(group.getAttribute('aria-controls')).inert === (group!==active));
-  if(groups.length!==6 || !onlyOpen(null)) throw Error('Sidebar must start collapsed');
-  if(pages.length!==15) throw Error('Missing destinations');
-  const badge=document.querySelector('.mg-group .mg-badge');
-  if(badge?.textContent!=='1'||!badge.closest('button').title.startsWith('Finance')) throw Error('Finance notification');
-  const search=document.querySelector('[aria-label="Find a patient"]');
+  const byLabel=label=>document.querySelector('[aria-label="'+label+'"]');
+  const pages = Array.from(document.querySelectorAll('.management nav button[data-page]:not([data-view])'))
+    .filter(b=>b.dataset.page!=='settings');
+  if(pages.length!==18) throw Error('Missing destinations '+pages.length);
+  const badge=document.querySelector('[data-page="billing"] .mg-badge');
+  if(badge?.textContent!=='1') throw Error('Finance notification');
+  const search=document.querySelector('[aria-label="Search management"]');
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(search,'DEMO-1');
   search.dispatchEvent(new Event('input',{bubbles:true}));
   await check(()=>find('Demo patient'),'Global search');
@@ -105,34 +108,69 @@ async function smoke() {
   find('Timeline').click();
   await check(()=>document.body.textContent.includes('2026-01-03T11:00:00Z') &&
     document.body.textContent.includes('Example · 7 · units · Reported'),'Timeline');
-  for(const group of groups) {
-    group.click();
-    await check(()=>onlyOpen(group),'Exclusive section '+group.textContent);
-    // Virtual time advances timers independently of compositor frames.
-    document.querySelectorAll('.mg-section').forEach(el=>el.getAnimations().forEach(a=>a.finish()));
-    await check(()=>document.getElementById(group.getAttribute('aria-controls')).offsetHeight>0,'Expanded height');
-    for(const button of document.getElementById(group.getAttribute('aria-controls')).querySelectorAll('button')) {
-      button.click();
-      await check(()=>document.querySelector('main h1')?.textContent===button.querySelector('span').textContent,'Navigation '+button.textContent);
-      if(document.documentElement.scrollWidth>innerWidth) throw Error('Overflow '+button.textContent);
+  for(const button of pages) {
+    const title=button.dataset.page;
+    const parent=button.closest('.mg-subnav');
+    if(parent?.inert) {
+      parent.previousElementSibling.click();
+      await check(()=>!parent.inert,'Expand '+title);
+    }
+    button.click();
+    await check(()=>document.querySelector('main h1')&&button.getAttribute('aria-current')==='page','Navigation '+title);
+    if(document.documentElement.scrollWidth>innerWidth) throw Error('Overflow '+title);
+    if(title==='appointments') {
+      const inMain=text=>Array.from(document.querySelectorAll('main button')).find(b=>(b.querySelector('.mg-full')??b).textContent.trim()===text);
+      const event=()=>document.querySelector('.mg-calendar .mg-visit');
+      await check(()=>document.querySelectorAll('.mg-calendar button').length===42&&event()?.textContent.includes('Demo patient'),'Month visits');
+      byLabel('Next month').click();
+      await check(()=>byLabel('Agenda start').value.endsWith('-01'),'Next month');
+      byLabel('Previous month').click();
+      await check(()=>event(),'Calendar restored');
+      event().closest('button').click();
+      await check(()=>inMain('Day')?.getAttribute('aria-pressed')==='true'&&inMain('Check in'),'Day agenda');
+      inMain('Week').click();
+      await check(()=>document.querySelectorAll('.mg-calendar button').length===7&&event(),'Week visits');
+      inMain('Awaiting confirmation').click();
+      await check(()=>!byLabel('Agenda start')&&inMain('Confirm'),'Pending appointments');
+      inMain('Book appointment').click();
+      await check(()=>byLabel('Patient'),'Booking');
+      byLabel('Patient').click();
+      await check(()=>document.querySelector('dialog[open] button[value=p]'),'Patient picker');
+      const input=byLabel('Search Patient');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'DEMO-1');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      await wait();
+      document.querySelector('dialog[open] button[value=p]').click();
+      await check(()=>inMain('09:30')&&!inMain('09:00'),'Available slots');
+      inMain('09:30').click();
+      await check(()=>inMain('Book visit')?.matches(':enabled'),'Slot selected');
+      inMain('Book visit').click();
+      await check(()=>document.querySelectorAll('.mg-table tbody tr').length===2,'Saved appointment');
+      inMain('Month').click();
+      await check(()=>document.querySelectorAll('.mg-visit').length===2,'Booked visit on calendar');
+      document.querySelector('[data-view="Provider availability"]').click();
+      await check(()=>document.querySelector('[data-form="Provider availability"]'),'Provider schedule');
+      document.querySelector('[data-view="List"]').click();
+      await check(()=>inMain('List')?.getAttribute('aria-pressed')==='true','List');
+      inMain('Reschedule').click();
+      await check(()=>inMain('09:00')&&!inMain('09:30'),'Reschedule excludes occupied time');
+      inMain('Close').click();
+      await check(()=>event(),'Close booking');
     }
   }
-  groups.at(-1).click();
-  await check(()=>onlyOpen(null),'Collapse active section');
-  document.querySelectorAll('.mg-section').forEach(el=>el.getAnimations().forEach(a=>a.finish()));
-  await check(()=>pages.every(b=>b.closest('.mg-section').offsetHeight===0),'Collapsed height');
   document.querySelector('[aria-label="Collapse navigation"]').click();
-  await check(()=>document.querySelector('[data-compact=true]') && onlyOpen(null),'Compact navigation');
-  if(badge.offsetWidth!==8) throw Error('Compact notification dot');
-  groups[1].click();
-  await check(()=>document.querySelector('[data-compact=false]') && onlyOpen(groups[1]),'Expand by icon');
-  find('Switch workspace').click();
+  await check(()=>document.querySelector('[data-compact=true]'),'Compact navigation');
+  pages[0].click();
+  await check(()=>find('Total Patients'),'Compact navigation to dashboard');
+  document.querySelector('[aria-label="Expand navigation"]').click();
+  await check(()=>document.querySelector('[data-compact=false]'),'Expand navigation');
+  byLabel('Switch workspace').click();
   await check(()=>find('Open monitoring') && find('Open management'),'Switch failed');
   document.body.dataset.result='passed';
 }
 
 const index=readFileSync('dist/index.html','utf8').replace(/<link[^>]*https:[^>]*>/gs,'')
-  .replace('<div id="root"></div>', '<div id="root"></div><script>('+smoke.toString()+')().catch(e=>document.body.dataset.result=e.message).finally(()=>fetch("/result/"+encodeURIComponent(document.body.dataset.result)))</script>');
+  .replace('<div id="root"></div>', '<div id="root"></div><script>('+smoke.toString()+')().catch(e=>document.body.dataset.result=e.stack||e.message).finally(()=>fetch("/result/"+encodeURIComponent(document.body.dataset.result)))</script>');
 let result;
 const server=createServer((req,res)=>{
   const path=req.url;
@@ -152,7 +190,7 @@ try {
     '--virtual-time-budget=12000','--window-size=1280,800','--dump-dom','http://127.0.0.1:'+server.address().port
   ],{timeout:45000,windowsHide:true});
   if(result!=='passed') throw Error(result||'No browser test result: '+stderr.slice(-500));
-  console.log('Selector, 15 destinations, shared theme cycle and workspace return passed.');
+  console.log('Selector, 18 destinations, shared theme cycle and workspace return passed.');
 } finally {
   server.close();
   if(dirname(resolve(profile))===resolve(tmpdir()) && basename(profile).startsWith('pms-test-'))

@@ -1,14 +1,14 @@
 import { Dashboard } from './RoleDashboard';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowLeftRight, Bed, CalendarDays, ChevronDown, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, History, Hospital, LayoutDashboard, LogOut, Package, Pill, Receipt, RefreshCw, Search, Settings, Users, Wallet, type LucideIcon } from 'lucide-react';
+import { LayoutGrid, Menu, LogOut, RefreshCw, Search } from 'lucide-react';
 import type { UserSession } from '../types';
-import { Blocks, ContactRound, Stethoscope, Wrench, Landmark, ShieldCheck, ChevronLeft, ChevronRight } from 'lucide-react';
+import { menu, Navigation } from './Navigation';
 import { useDirectory } from '../components/DepartmentDirectory';
 import { Care } from './Care';
 import { Operations } from './Operations';
-import { Form, Table, type PageProps, type Row } from './shared';
-import { overview, pendingCounts } from './dashboard';
+import { Form, Picker, Table, type PageProps, type Row } from './shared';
+import { overview, pendingCounts, searchRecords, searchTypes } from './dashboard';
 import './management.css';
 
 interface Props {
@@ -20,27 +20,6 @@ interface Props {
   openMonitor?: (id: string) => void;
 }
 
-const sections: Record<string,LucideIcon> = {
-  Workspace:Blocks, 'Patient care':ContactRound, Clinical:Stethoscope,
-  Operations:Wrench, Finance:Landmark, Administration:ShieldCheck,
-};
-const menu: Record<string,[string,LucideIcon,string]> = {
-  dashboard: ['Overview',LayoutDashboard,'Workspace'],
-  patients: ['Patients',Users,'Patient care'],
-  appointments: ['Appointments',CalendarDays,'Patient care'],
-  queue: ['Waiting room',Clock,'Patient care'],
-  encounters: ['Encounters',ClipboardList,'Patient care'],
-  beds: ['Beds & wards',Bed,'Patient care'],
-  prescriptions: ['Prescriptions',Pill,'Clinical'],
-  laboratory: ['Laboratory',FlaskConical,'Clinical'],
-  inventory: ['Inventory',Package,'Operations'],
-  equipment: ['Equipment',HeartPulse,'Operations'],
-  staff: ['Shifts & attendance',Hospital,'Operations'],
-  billing: ['Billing',Receipt,'Finance'],
-  expenses: ['Expenses',Wallet,'Finance'],
-  reports: ['Reports',FileText,'Finance'],
-  history: ['Activity',History,'Administration'],
-};
 interface Snapshot {
   activity: Row[];
   checkpoints: Row[];
@@ -51,7 +30,7 @@ interface Snapshot {
   pages: string[];
   monitorPatients: Record<string,string>;
 }
-type Navigate = (page:string, patientId?:string) => void;
+
 
 function Staff({staff,rows,run}:PageProps & {staff:Row[]}) {
   const people=Object.fromEntries(staff.filter(u=>u.status==='ACTIVE').map(u=>[u.user_id,u.display_name+' · '+u.username]));
@@ -77,8 +56,17 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
   const dept=departments.find(d=>d.id===selection)?.id ?? departments[0]?.id ?? '';
   const [snapshot,setSnapshot]=useState<Snapshot>();
   const [page,setPage]=useState('dashboard');
-  const [openGroup,setOpenGroup]=useState<string | null>(null);
+  const [scope,setScope]=useState('');
   const [compact,setCompact]=useState(false);
+  const [drawer,showDrawer]=useState(false);
+  const [route,setRoute]=useState(0);
+  const [view,setView]=useState('');
+  useEffect(()=>{
+    const wide=window.matchMedia('(min-width: 901px)');
+    const reset=()=>{showDrawer(false);setCompact(false);};
+    wide.addEventListener('change',reset);
+    return ()=>wide.removeEventListener('change',reset);
+  },[]);
   const [query,setQuery]=useState('');
   const [target,setTarget]=useState<Row>();
   const [patientId,setPatientId]=useState('');
@@ -111,107 +99,91 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
     setSnapshot(undefined);
     setDept(dept);
     setTarget(undefined);
-    setQuery('');
+    setQuery('');setScope('');
     setPatientId('');
     if(dept) void run('load',{});
     return ()=>{ sequence.current++; };
   },[dept]);
-  const go:Navigate=(next,id='')=>{
-    setTarget(undefined);
+  const go=(next:string,id='',focus='')=>{
     if(busy||!canLeave()) return;
-    setPage(next);setPatientId(id);setQuery('');setError('');setNotice('');
+    showDrawer(false);
+    if(next==='settings'){
+      if(session.permissions.includes('administration:manage')) onAdmin();
+      return;
+    }
+    setRoute(n=>n+1);
+    setView(focus);
+    setTarget(id||focus?{id,focus}:undefined);
+    setPage(next);setPatientId(next==='patients'?id:'');setQuery('');setError('');setNotice('');
     main.current?.scrollTo(0,0);
-    main.current?.focus();
+    if(!drawer) main.current?.focus();
   };
   useEffect(()=>{
-    if(!target) return;
+    if(!target) {main.current?.focus();return;}
     const root=main.current;
     const form=root?.querySelector<HTMLFormElement>(`[data-form="${target.focus}"]`);
     const details=form?.closest("details");
     if(details) details.open=true;
     const element=target.focus==="search"?root?.querySelector<HTMLInputElement>("input[type=search]"):
-      form?.querySelector<HTMLElement>("input,select,textarea")??
+      form?.querySelector<HTMLElement>("input:not([type=hidden]),button,textarea")??
       (target.id?root?.querySelector<HTMLElement>(`[data-record="${CSS.escape(target.id)}"]`):null);
     element?.scrollIntoView({block:"center"});
-    element?.focus({preventScroll:true});
-  },[target]);
-  const links=Object.keys(menu).filter(k=>k==='dashboard'||snapshot?.pages.includes(k));
+    (element??root)?.focus({preventScroll:true});
+  },[target,route]);
+  const links=Object.keys(menu).filter(k=>k==='dashboard'||(k==='settings'?session.permissions.includes('administration:manage'):snapshot?.pages.includes(k)));
   const stats=overview(snapshot?.rows ?? []);
   const pending=pendingCounts(stats);
-  const props:PageProps|undefined=snapshot && {...snapshot,page,run,department:dept,patientId,recordId:target?.id,
+  pending.tasks=snapshot?.rows.filter(r=>r.kind==='task'&&r.status==='Open').length??0;
+  const props:PageProps|undefined=snapshot && {...snapshot,page,run,department:dept,patientId,recordId:target?.id,focus:target?.focus,onView:next=>{setView(next);main.current?.scrollTo(0,0);},
     openMonitor:openMonitor ? id=>{if(canLeave()) openMonitor(id);} : undefined};
-  const results=query.trim() ? snapshot?.rows.filter(r=>r.kind==='patient' &&
-    [r.name,r.mrn,r.phone].join(' ').toLowerCase().includes(query.trim().toLowerCase())).slice(0,8) : undefined;
-  return <div className="management" data-compact={compact}>
-    <header>
-      <strong><Hospital size={21}/> Patient Management</strong>
-      <select aria-label="Department" value={dept} disabled={busy} onChange={e=>{
-        if(!canLeave())return;
-        setSnapshot(undefined);setDept(e.target.value);go('dashboard');
-      }}>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select>
-      {snapshot?.pages.includes('patients') && <div className="mg-search"><Search size={16}/>
-        <input aria-label="Find a patient" type="search" placeholder="Find a patient…" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('');}}/>
-        {results && <div>{!results.length && <p>No matches</p>}{results.map(p=>
-          <button key={p.id} onClick={()=>go('patients',p.id)}>{p.name} · {p.mrn}</button>)}</div>}
+  const types=Object.entries(searchTypes).filter(([key])=>links.includes(key));
+  const results=query.trim() && snapshot ? searchRecords(snapshot.rows,snapshot.pages,query,scope).slice(0,10) : undefined;
+  return <div className="management" data-compact={compact} data-drawer={drawer}
+    onKeyDown={e=>{if(e.key==='Escape')showDrawer(false);}}>
+    <header inert={drawer}>
+      <button className="mg-toggle" aria-label={compact?'Expand navigation':'Collapse navigation'} onClick={()=>setCompact(!compact)}><Menu size={18}/></button>
+      <button className="mg-mobile" aria-label="Open navigation" onClick={()=>{
+        showDrawer(true);
+        requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.mg-profile button')?.focus());
+      }}><Menu size={18}/></button>
+      {types.length>0 && <div className="mg-search" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setQuery('');}}
+        onKeyDown={e=>{if(e.key==='Escape')setQuery('');}}>
+        <Search size={17}/>
+        <input aria-label="Search management" type="search" placeholder={links.includes('courses')?'Search patients, records, courses':'Search management'} value={query}
+          onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{
+            if(e.key==='Enter'&&results?.length) go(results[0].page,results[0].id);
+          }}/>
+        <Picker title="Filter search" value={scope} options={{'':'All',...Object.fromEntries(types)}} onPick={setScope}/>
+        {results && <div>{!results.length && <p>No matches</p>}{results.map((r,i)=>
+          <button key={i} onClick={()=>go(r.page,r.id)}>{r.title}<small>{r.detail}</small></button>)}</div>}
       </div>}
+      <Picker title="Department" value={dept} disabled={busy} options={Object.fromEntries(departments.map(d=>[d.id,d.name]))} onPick={id=>{
+        if(id===dept||!canLeave())return;
+        setSnapshot(undefined);setDept(id);setPage('dashboard');setError('');setNotice('');
+      }}/>
       <span className="mg-user">{session.display_name}</span>
       {appearance}
-      {session.permissions.includes('administration:manage') && <button onClick={onAdmin}><Settings size={17}/>Settings</button>}
-      <button onClick={()=>canLeave() && onSwitch()}><ArrowLeftRight size={16}/> Switch workspace</button>
+      <button title="Switch workspace" aria-label="Switch workspace" onClick={()=>canLeave() && onSwitch()}><LayoutGrid size={18}/></button>
       <button aria-label="Sign out" title="Sign out" onClick={()=>canLeave() && onLogout()}><LogOut size={17}/></button>
     </header>
-    <nav aria-label="Management">
-      <button className="mg-toggle" aria-label={compact?'Expand navigation':'Collapse navigation'}
-        title={compact?'Expand navigation':'Collapse navigation'} onClick={()=>setCompact(!compact)}>
-        {!compact && <span>Navigation</span>}
-        {compact ? <ChevronRight size={17}/> : <ChevronLeft size={17}/>}
-      </button>
-      {[...new Set(links.map(key=>menu[key][2]))].map(group=>{
-        const SectionIcon=sections[group];
-        const children=links.filter(key=>menu[key][2]===group);
-        const count=children.reduce((sum,key)=>sum+(pending[key]??0),0);
-        const label=count ? group+' · '+count+' pending' : group;
-        const expanded=!compact && openGroup===group;
-        const id='mg-group-'+group.replace(/ /g,'-');
-        return <div key={group}>
-          <button className="mg-group" aria-expanded={expanded} aria-controls={id} title={label}
-            aria-label={label} data-current={menu[page][2]===group}
-            onClick={()=>{setCompact(false);setOpenGroup(expanded ? null : group);}}>
-            <SectionIcon size={18} aria-hidden="true"/>
-            <span>{group}</span>
-            {count>0 && <b className="mg-badge" aria-hidden="true">{count}</b>}
-            <ChevronDown size={15} aria-hidden="true"/>
-          </button>
-          <div id={id} className="mg-section" inert={!expanded}>
-            <div>
-            {children.map(key=>{
-              const [title,Icon]=menu[key];
-              return <button key={key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}>
-                <Icon size={16}/><span>{title}</span>
-                {pending[key]>0 && <b className="mg-badge" aria-label={pending[key]+' pending'}>{pending[key]}</b>}
-              </button>;
-            })}
-            </div>
-          </div>
-        </div>;
-      })}
-    </nav>
-    <main ref={main} tabIndex={-1}>
+    {drawer&&<button className="mg-scrim" aria-label="Dismiss navigation" onClick={()=>showDrawer(false)}/>}
+    <Navigation links={links} page={page} focus={view} pending={pending} name={session.display_name}
+      role={snapshot?.role??session.roles[0]??''} compact={compact} expand={()=>setCompact(false)}
+      close={()=>showDrawer(false)} go={go}/>
+    <main inert={drawer} ref={main} tabIndex={-1}>
       <div className="mg-heading">
-        <h1>{menu[page][0]}</h1>
+        <h1>{page==='dashboard'?'Dashboard Overview':menu[page][0]}</h1>
+        {page==='dashboard' && links.includes('patients') && <button className="mg-primary" onClick={()=>go('patients','','Registration')}>+ Add Patient</button>}
         <span role="status">{busy?'Updating…':notice}</span>
         <button aria-label="Refresh records" title="Refresh records" disabled={busy||!dept} onClick={()=>{if(canLeave()){setSnapshot(undefined);void run('load',{});}}}><RefreshCw size={15}/></button>
       </div>
       <p className="mg-disclaimer">Synthetic demo only · Use fictional data. Monitoring alerts are not displayed here.</p>
       {(error || !dept) && <div role="alert">{error || 'No department assigned. Contact your administrator.'}</div>}
-      {snapshot && props && links.includes(page) && <div key={dept+page+patientId}>
+      {snapshot && props && links.includes(page) && <div key={route} className="mg-page">
         {page==='dashboard' ? <Dashboard {...snapshot} userId={session.user_id} displayName={session.display_name}
           department={departments.find(d=>d.id===dept)?.name??dept}
-          navigate={(action,record)=>{
-            if (action.focus==='settings') {onAdmin();return;}
-            go(action.page,action.page==='patients'?record?.id:undefined);
-            setTarget({focus:action.focus,id:record?.encounterId&&action.page==='encounters'?record.encounterId:record?.id});
-          }}/> :
+          canManage={session.permissions.includes('administration:manage')}
+          navigate={(action,record)=>go(action.page,action.page==='encounters' && record?.encounterId ? record.encounterId : record?.id,action.focus)}/> :
           page==='history' ? <>
             <h2>Department recovery</h2>
             <p>The last five checkpoints are stored on this device. Restoring also saves the current version. Activity history stays intact.</p>

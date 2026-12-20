@@ -51,6 +51,9 @@ fn pages(role: &str) -> &'static [&'static str] {
             "expenses",
             "reports",
             "staff",
+            "courses",
+            "reminders",
+            "tasks",
             "history",
         ],
         "CLINICIAN" | "NURSE" | "DOCTOR" => &[
@@ -102,6 +105,9 @@ fn visible(rows: Vec<Value>, role: &str) -> Vec<Value> {
                 "asset" | "loan" | "assetreturn" => has("equipment"),
                 "service" | "invoice" | "payment" | "claim" => has("billing"),
                 "expense" | "export" => has("reports"),
+                "reminders" => has("reminders"),
+                "task" => has("tasks"),
+                "course" | "enrollment" => has("courses"),
                 "shift" | "attendance" => has("staff"),
                 _ => false,
             };
@@ -119,6 +125,159 @@ fn demo(department: &str) -> Vec<Value> {
         json!({"kind":"patient","id":format!("{department}-demo-{i}"),"name":format!("Demo patient {i:02}"),"mrn":format!("DEMO-{department}-{i:03}"),"dob":format!("198{i}-04-10"),"status":"Active"}),
         json!({"kind":"bed","id":format!("{department}-bed-{i}"),"ward":department,"name":format!("{department}-{i:02}"),"status":"Available"})
     ]).collect()
+}
+
+fn reminder_settings(rows: &mut Vec<Value>, data: &Value) -> Result<(), String> {
+    let mut settings = json!({"kind":"reminders","id":"reminder-settings"});
+    for key in ["day", "hours", "week", "custom", "email", "sms"] {
+        settings[key] = json!(data[key].as_bool().ok_or("Invalid reminder switch")?);
+    }
+    let minutes = data["minutes"]
+        .as_u64()
+        .filter(|n| (1..=43200).contains(n))
+        .ok_or("Choose between 1 and 43200 minutes")?;
+    settings["minutes"] = json!(minutes);
+    for key in ["emailText", "smsText"] {
+        let text = required(data, key)?;
+        if text.chars().count() > 2000 {
+            return Err("Template too long".into());
+        }
+        settings[key] = json!(text);
+    }
+    for (field, options) in [
+        (
+            "scope",
+            [
+                "All appointments",
+                "Specific services only",
+                "Specific providers only",
+                "Manually selected only",
+            ],
+        ),
+        (
+            "stop",
+            ["Confirms", "Cancels", "Reschedules", "Takes any action"],
+        ),
+        ("cutoff", ["24 hours", "2 hours", "1 hour", "Never"]),
+    ] {
+        let value = required(data, field)?;
+        if !options.contains(&value.as_str()) {
+            return Err("Invalid reminder preference".into());
+        }
+        settings[field] = json!(value);
+    }
+    rows.retain(|r| r["kind"] != "reminders");
+    rows.push(settings);
+    Ok(())
+}
+
+fn task(
+    rows: &mut Vec<Value>,
+    ctx: &Context,
+    action: &str,
+    data: &Value,
+    db: &Connection,
+) -> Result<(), String> {
+    match action {
+        "tasks.create" => {
+            let staff = required(data, "staffId")?;
+            let person = ctx
+                .staff
+                .iter()
+                .find(|u| {
+                    u.user_id == staff
+                        && u.status == "ACTIVE"
+                        && u.departments.contains(&ctx.department)
+                })
+                .ok_or("Select an active department member")?;
+            let due = required(data, "due")?;
+            let valid: bool = db
+                .query_row("SELECT date(?1,'+0 days') IS ?1", [&due], |r| r.get(0))
+                .map_err(storage)?;
+            if !valid {
+                return Err("Invalid due date".into());
+            }
+            let name = required(data, "name")?;
+            rows.push(
+                json!({"kind":"task","id":ctx.id,"staffId":staff,"assignee":person.display_name,
+                "name":name,"due":due,"status":"Open","created":ctx.now}),
+            );
+        }
+        "tasks.complete" | "tasks.reopen" => {
+            let task = find_mut(rows, "task", &required(data, "id")?)?;
+            let complete = action == "tasks.complete";
+            if complete != (task["status"] == "Open") {
+                return Err("Task status changed".into());
+            }
+            task["status"] = json!(if complete { "Completed" } else { "Open" });
+        }
+        _ => return Err("Invalid task action".into()),
+    }
+    Ok(())
+}
+
+fn training(
+    rows: &mut Vec<Value>,
+    ctx: &Context,
+    action: &str,
+    data: &Value,
+) -> Result<(), String> {
+    match action {
+        "courses.create" => {
+            let name = required(data, "name")?;
+            let format = required(data, "format")?;
+            if !matches!(
+                format.as_str(),
+                "Masterclass" | "Research review" | "Case study" | "Practical"
+            ) {
+                return Err("Choose a course format".into());
+            }
+            if rows.iter().any(|r| {
+                r["kind"] == "course"
+                    && r["name"]
+                        .as_str()
+                        .is_some_and(|s| s.to_lowercase() == name.to_lowercase())
+            }) {
+                return Err("This course already exists".into());
+            }
+            rows.push(
+                json!({"kind":"course","id":ctx.id,"name":name,"format":format,"created":ctx.now}),
+            );
+        }
+        "courses.enroll" => {
+            let course = required(data, "courseId")?;
+            let staff = required(data, "staffId")?;
+            let name = find_mut(rows, "course", &course)?["name"].clone();
+            let user = ctx
+                .staff
+                .iter()
+                .find(|u| {
+                    u.user_id == staff
+                        && u.status == "ACTIVE"
+                        && u.departments.contains(&ctx.department)
+                })
+                .ok_or("Choose active department staff")?;
+            if rows.iter().any(|r| {
+                r["kind"] == "enrollment" && r["courseId"] == course && r["staffId"] == staff
+            }) {
+                return Err("Staff member already enrolled".into());
+            }
+            rows.push(
+                json!({"kind":"enrollment","id":ctx.id,"courseId":course,"name":name,
+                "staffId":staff,"learner":user.display_name,"created":ctx.now,"status":"Enrolled"}),
+            );
+        }
+        "courses.complete" => {
+            let enrollment = find_mut(rows, "enrollment", &required(data, "id")?)?;
+            if enrollment["status"] != "Enrolled" {
+                return Err("Course already completed".into());
+            }
+            enrollment["status"] = json!("Completed");
+            enrollment["completed"] = json!(ctx.now);
+        }
+        _ => return Err("Unknown training action".into()),
+    }
+    Ok(())
 }
 
 fn shift(
@@ -254,6 +413,9 @@ fn execute(
                 )
                 .map_err(storage)?;
             }
+            "reminders" if action == "reminders.save" => reminder_settings(&mut rows, data)?,
+            "tasks" => task(&mut rows, ctx, action, data, &tx)?,
+            "courses" => training(&mut rows, ctx, action, data)?,
             "staff" => shift(&mut rows, ctx, action, data, &tx)?,
             "patients" | "appointments" | "queue" | "encounters" | "beds" => {
                 care::apply(&mut rows, ctx, action, data)?
@@ -441,6 +603,137 @@ mod tests {
         shift(&mut rows, &ctx, "staff.arrive", &id, &db).unwrap();
         shift(&mut rows, &ctx, "staff.leave", &id, &db).unwrap();
         assert_eq!(rows[0]["status"], "Complete");
+    }
+    #[test]
+    fn course_lifecycle_is_scoped_and_versioned() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let mut ctx = Context {
+            department: "ED".into(),
+            role: "ADMIN".into(),
+            id: "c".into(),
+            staff: vec![crate::auth::UserSummary {
+                user_id: "u".into(),
+                username: "user".into(),
+                display_name: "Demo".into(),
+                status: "ACTIVE".into(),
+                roles: vec![],
+                departments: vec!["ED".into()],
+            }],
+            ..Default::default()
+        };
+        let course = json!({"name":"Safety","format":"Practical"});
+        let enrollment = json!({"courseId":"c","staffId":"u"});
+        let complete = json!({"id":"e"});
+        assert!(
+            execute(
+                &mut db,
+                &mut ctx,
+                "courses.create",
+                &json!({"name":"A","format":"X"}),
+                0
+            )
+            .is_err()
+        );
+        execute(&mut db, &mut ctx, "courses.create", &course, 0).unwrap();
+        assert!(execute(&mut db, &mut ctx, "courses.create", &course, 1).is_err());
+        ctx.id = "e".into();
+        ctx.staff[0].status = "INACTIVE".into();
+        assert!(execute(&mut db, &mut ctx, "courses.enroll", &enrollment, 1).is_err());
+        ctx.staff[0].status = "ACTIVE".into();
+        execute(&mut db, &mut ctx, "courses.enroll", &enrollment, 1).unwrap();
+        assert!(execute(&mut db, &mut ctx, "courses.enroll", &enrollment, 2).is_err());
+        execute(&mut db, &mut ctx, "courses.complete", &complete, 2).unwrap();
+        assert!(execute(&mut db, &mut ctx, "courses.complete", &complete, 3).is_err());
+        let saved = execute(&mut db, &mut ctx, "load", &json!({}), 0).unwrap();
+        assert_eq!(
+            saved["rows"].as_array().unwrap().last().unwrap()["status"],
+            "Completed"
+        );
+        ctx.role = "DOCTOR".into();
+        assert!(execute(&mut db, &mut ctx, "courses.create", &course, 3).is_err());
+        let filtered = execute(&mut db, &mut ctx, "load", &json!({}), 0).unwrap();
+        assert_eq!(filtered["rows"].as_array().unwrap().len(), demo("ED").len());
+        ctx.role = "ADMIN".into();
+        ctx.department = "ICU".into();
+        assert!(execute(&mut db, &mut ctx, "courses.enroll", &enrollment, 0).is_err());
+    }
+    #[test]
+    fn reminder_preferences_reject_invalid_values_and_replace_only_the_current_department() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let mut ctx = Context {
+            department: "ED".into(),
+            role: "ADMIN".into(),
+            ..Default::default()
+        };
+        let mut data = json!({"day":true,"hours":true,"week":false,"custom":false,"minutes":30,
+          "email":true,"sms":false,"emailText":"Hello","smsText":"Test","scope":"All appointments","stop":"Confirms","cutoff":"Never"});
+        execute(&mut db, &mut ctx, "reminders.save", &data, 0).unwrap();
+        for (field, value) in [
+            ("minutes", json!(0)),
+            ("day", json!("false")),
+            ("scope", json!("Other")),
+            ("emailText", json!(" ")),
+        ] {
+            let mut bad = data.clone();
+            bad[field] = value;
+            assert!(execute(&mut db, &mut ctx, "reminders.save", &bad, 1).is_err());
+        }
+        data["sms"] = json!(true);
+        let saved = execute(&mut db, &mut ctx, "reminders.save", &data, 1).unwrap();
+        let prefs: Vec<_> = saved["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["kind"] == "reminders")
+            .collect();
+        assert_eq!(prefs.len(), 1);
+        assert_eq!(prefs[0]["sms"], true);
+        ctx.role = "RECEPTIONIST".into();
+        assert!(execute(&mut db, &mut ctx, "reminders.save", &data, 2).is_err());
+        assert_eq!(
+            execute(&mut db, &mut ctx, "load", &data, 2).unwrap()["rows"],
+            json!(
+                demo("ED")
+                    .into_iter()
+                    .filter(|r| r["kind"] == "patient")
+                    .collect::<Vec<_>>()
+            )
+        );
+        ctx.role = "ADMIN".into();
+        ctx.department = "ICU".into();
+        assert_eq!(
+            execute(&mut db, &mut ctx, "load", &data, 0).unwrap()["rows"],
+            json!(demo("ICU"))
+        );
+    }
+    #[test]
+    fn task_assignments_and_transitions_are_guarded() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let mut ctx = Context {
+            department: "ED".into(),
+            role: "ADMIN".into(),
+            id: "a".into(),
+            ..Default::default()
+        };
+        let mut data = json!({"staffId":"u","name":"Demo","due":"2026-02-29"});
+        assert!(execute(&mut db, &mut ctx, "tasks.create", &data, 0).is_err());
+        ctx.staff.push(crate::auth::UserSummary {
+            user_id: "u".into(),
+            username: "user".into(),
+            display_name: "Test".into(),
+            status: "ACTIVE".into(),
+            roles: vec![],
+            departments: vec!["ED".into()],
+        });
+        assert!(execute(&mut db, &mut ctx, "tasks.create", &data, 0).is_err());
+        data["due"] = json!("2026-03-01");
+        execute(&mut db, &mut ctx, "tasks.create", &data, 0).unwrap();
+        let id = json!({"id":"a"});
+        execute(&mut db, &mut ctx, "tasks.complete", &id, 1).unwrap();
+        assert!(execute(&mut db, &mut ctx, "tasks.complete", &id, 2).is_err());
+        execute(&mut db, &mut ctx, "tasks.reopen", &id, 2).unwrap();
+        ctx.role = "DOCTOR".into();
+        assert!(execute(&mut db, &mut ctx, "tasks.complete", &id, 3).is_err());
     }
     #[test]
     fn least_privilege() {

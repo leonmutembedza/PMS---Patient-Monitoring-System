@@ -1,6 +1,18 @@
 # Project Handoff
 
-Updated: 2026-12-08
+Updated 2026-12-20
+
+## Management UI
+
+The latest work adapts the PMS management workspace to the visible ZimDoc sidebar and public preview. The subscription blocked access to parts of ZimDoc. The calendar layout and transition timings are PMS design decisions. Only synthetic records were used. No new persistence was added for this UI pass.
+
+- The grouped navigation and role filters are in `src/management/Navigation.tsx` and `ManagementApp.tsx`. Patient lists in `Care.tsx` use Open and Admitted encounter states. The admin shortcuts in `roleOverview.ts` prioritize registration and appointments.
+- `Schedule.tsx` displays local appointment dates and filters half-hour slots by provider hours and patient conflicts. The Rust booking command remains authoritative. `shared.tsx`, `Reminders.tsx` and `management.css` provide search dialogs, inline choices, responsive styling and motion.
+- See `README.md` and `docs/ZIMDOC_FEATURE_REFERENCE.md`. Tests changed in `test_care.tsx`, `test_management.tsx` and `scripts/test-workspaces.mjs`.
+- All five frontend scripts, TypeScript, Vite build, Chromium smoke test with simulated IPC and 51 offline Rust tests passed. Vite still warns about bundle size. Desktop and narrow previews were checked. No live patient information, native release bundle or external integration was tested.
+- Changes are uncommitted alongside earlier management and monitoring work. Preserve those edits. For release QA, open the native app with a fictional department, set provider hours, book a visit and verify it after relaunch. Check the calendar against the live ZimDoc screen if access becomes available.
+
+## Earlier work on 2026-12-08
 
 ## Current work
 

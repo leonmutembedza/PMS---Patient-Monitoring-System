@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { reminderDefaults, reminderTimes, reminderPreview } from './src/management/Reminders';
 import { financialReport, Operations } from './src/management/Operations';
 
 Object.assign(globalThis, {React});
@@ -8,6 +9,10 @@ function screen(page: string, role = 'ADMIN') {
   return renderToStaticMarkup(React.createElement(Operations, {
     page, role, department: 'Demo', monitorPatients: {}, run: async () => false,
     rows: [
+      { kind:'task', id:'t', name:'Demo task', status:'Open', due:'2026-01-03' },
+      { kind:'task', id:'done', name:'Demo done', status:'Completed', due:'2026-01-01' },
+      { kind: 'course', id:'c1',name:'Synthetic training',format:'Practical' },
+      { kind: 'enrollment', id:'e1',courseId:'c1',learner:'Demo',status:'Enrolled' },
       { kind: 'patient', id: 'p', name: 'Demo', mrn: 'A01' },
       { kind: 'encounter', id: 'e', patientId: 'p', status: 'Open' },
       { kind: 'prescription', id: 'rx', patientId: 'p', status: 'Ordered' },
@@ -19,6 +24,17 @@ function screen(page: string, role = 'ADMIN') {
     ],
   }));
 }
+assert.deepEqual(reminderTimes(reminderDefaults),[1440,120]);
+assert.deepEqual(reminderTimes({...reminderDefaults,custom:true,minutes:120,week:true}),[10080,1440,120]);
+assert.deepEqual(reminderTimes({...reminderDefaults,cutoff:'24 hours'}),[1440]);
+assert.deepEqual(reminderTimes({...reminderDefaults,hours:false,day:false}),[]);
+assert.equal(reminderPreview('Visit {patient_name} {other} {time}'), 'Visit Demo patient {other} 10:00');
+for(const title of ['Reminder Schedule','SMS template','Email template','Save Settings','Communication Channels','Reminder Preferences'])
+  assert.ok(screen('reminders').includes(title),title);
+for(const title of ['Assign a task','Create task','Complete','Reopen'])
+  assert.ok(screen('tasks').includes(title),title);
+for(const title of ['Create course','Enroll staff','Synthetic training','Mark complete'])
+  assert.ok(screen('courses').includes(title),title);
 assert.match(screen('inventory'), /Expired/);
 assert.match(screen('prescriptions', 'DOCTOR'), /Order medication/);
 assert.doesNotMatch(screen('prescriptions', 'DOCTOR'), /value="b"|>Dispense</);

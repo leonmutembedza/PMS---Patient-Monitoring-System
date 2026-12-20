@@ -7,6 +7,8 @@ export interface Summary {
   rows:Row[];
   value:string;
   attention:boolean;
+  caption?:string;
+  trend?:number[];
 }
 export interface Action { label:string; page:string; focus?:string }
 export const money=(cents:number)=> (cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
@@ -54,12 +56,36 @@ export function roleOverview(rows:Row[],role:string,userId:string,pages:string[]
   const wards=section('Occupancy by ward','beds',[...wardCounts.values()]);
   const events=of('bedEvent').reverse();
   switch(role){
-    case 'ADMIN':
-      cards.push(section('Active patients','patients',stats.patients),occupancy,visits,revenue);
+    case 'ADMIN': {
+      const registrations=of('patient');
+      const enrolled=of('enrollment');
+      const paid=payments.filter(month).filter(r=>r.amount!==0);
+      const completed=appointments.filter(r=>r.status==='Completed').length;
+      // Daily events, including today. Missing demo creation timestamps do not count as registrations.
+      const daily=(list:Row[],field:string,cash=false)=>{
+        const points=Array<number>(7).fill(0);
+        const day=(date:Date)=>cash?Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate()):
+          Date.UTC(date.getFullYear(),date.getMonth(),date.getDate());
+        for(const row of list){
+          const index=6-(day(now)-day(new Date(row[field])))/86400000;
+          if(index>=0 && index<7) points[index]+=cash?row.amount:1;
+        }
+        return points;
+      };
+      cards.push({...section('Total Patients','patients',registrations),
+          caption:stats.patients.length+' active',trend:daily(registrations,'created')},
+        {...visits,caption:completed+' completed, '+(appointments.length-completed)+' remaining',
+          trend:daily(of('appointment').filter(r=>!['Cancelled','No show'].includes(r.status)),'start')},
+        {...section('Course Enrollment','courses',enrolled),caption:enrolled.filter(r=>r.status==='Completed').length+' completed',
+          trend:daily(enrolled,'created')},
+        {...section('Monthly Revenue','billing',paid,money(sum(paid))),caption:'Receipts less refunds · UTC',
+          trend:daily(payments,'at',true)});
       panels.push(wards,section('Operational alerts','inventory',[
         ...stats.inventory,...stats.equipment.filter(r=>r.due<utc)]));
-      register(); quick('Settings','history','settings'); quick('Reports','reports');
+      register(); quick('Book appointment','appointments','Book a visit'); quick('View Users','staff');
+      quick('Create invoice','billing','Issue invoice'); quick('Reports','reports');
       break;
+    }
     case 'DOCTOR':
     case 'CLINICIAN': {
       const pending=myRecords(stats.laboratory);
