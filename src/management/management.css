@@ -260,6 +260,17 @@
   .mg-day { justify-content:center; padding:0; }
   .mg-day b { display:none; }
 }
+.mg-payment { min-width:0; margin:22px 0; padding:16px; border:1px solid var(--border); border-radius:16px; }
+.mg-payment legend { font-weight:600; padding:0 6px; }
+.mg-methods { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:10px; }
+.mg-methods label { display:flex; gap:10px; align-items:center; padding:13px; border:1px solid var(--input); border-radius:12px; cursor:pointer; font-weight:600; }
+.mg-methods input { order:3; margin-left:auto; }
+.mg-payment input { accent-color:var(--primary); }
+.mg-methods label:is(:hover,:has(:checked)) { background:var(--accent); border-color:var(--ring); }
+.mg-methods label:has(:checked) svg { color:var(--ring); }
+.mg-methods small { display:block; font-size:12px; font-weight:400; color:var(--muted-foreground); }
+.mg-fee,.mg-received { display:flex; gap:12px; align-items:center; margin-top:16px; flex-wrap:wrap; }
+.mg-payment .mg-fee input { width:150px; }
 @media print {
   .management { display:block; height:auto; }
   .management header,.management nav,.management button,.management form { display:none; }

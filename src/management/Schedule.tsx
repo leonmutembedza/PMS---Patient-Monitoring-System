@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, Clock, X } from 'lucide-react';
+import { AppointmentPayment, canCollect, paymentData, paymentLabel, PaymentFields } from './AppointmentPayment';
 import { Form, Picker, Table, type PageProps, type Row } from './shared';
 
 function localDay(d:Date) {
@@ -50,7 +51,7 @@ export function availableSlots(rows:Row[], day:string, provider:string, patientI
   return [...times].sort((a,b)=>a-b).map(t=>new Date(t).toISOString());
 }
 
-function Booking({rows,run,day,providers,initialProvider,visit,saved}:Pick<PageProps,'rows'|'run'>&{
+function Booking({rows,run,day,providers,initialProvider,visit,saved,role,gatewayConfigured}:Pick<PageProps,'rows'|'run'|'role'|'gatewayConfigured'>&{
   day:string;providers:string[];initialProvider:string;visit?:Row;saved:(date:string)=>void;
 }) {
   const patients=Object.fromEntries(rows.filter(r=>r.kind==='patient'&&r.status!=='Archived').map(r=>[r.id,r.name+' · '+r.mrn]));
@@ -64,12 +65,13 @@ function Booking({rows,run,day,providers,initialProvider,visit,saved}:Pick<PageP
   const slots=availableSlots(rows,date,provider,patient,visit?.id);
   const labels=slots.map(clock);
   const valid=patients[patient]&&slots.includes(start);
-  return <form data-form="Book a visit" data-dirty={dirty?'yes':undefined} onSubmit={async e=>{
+  return <form data-form="Book a visit" onChange={()=>setDirty(true)} data-dirty={dirty?'yes':undefined} onSubmit={async e=>{
     e.preventDefault();
     if(!valid||busy)return;
+    const payment=visit?undefined:paymentData(e.currentTarget);
     setBusy(true);
     try {
-      if(await run(visit?'appointments.reschedule':'appointments.book',{id:visit?.id,patientId:patient,provider,start})) saved(date);
+      if(await run(visit?'appointments.reschedule':'appointments.book',{id:visit?.id,patientId:patient,provider,start,payment})) saved(date);
     } finally {setBusy(false);}
   }}>
     <fieldset disabled={busy} className="mg-fields">
@@ -92,11 +94,13 @@ function Booking({rows,run,day,providers,initialProvider,visit,saved}:Pick<PageP
           {labels.indexOf(labels[i])===labels.lastIndexOf(labels[i])?labels[i]:
             new Date(time).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset'})}
         </button>)}</div>}
+    {!visit&&canCollect(role)&&<PaymentFields key={patient} booking configured={gatewayConfigured}
+      patient={rows.find(r=>r.kind==='patient'&&r.id===patient)}/>}
     <button className="mg-primary" disabled={busy||!valid}>{visit?'Save new time':'Book visit'}</button>
   </form>;
 }
 
-export function Schedule({rows,run,recordId,focus,onView}:PageProps) {
+export function Schedule({rows,run,recordId,focus,onView,role,gatewayConfigured}:PageProps) {
   const linked=rows.find(r=>r.kind==='appointment'&&r.id===recordId);
   const today=localDay(new Date());
   const [day,setDay]=useState(()=>linked?localDay(new Date(linked.start)):today);
@@ -105,6 +109,7 @@ export function Schedule({rows,run,recordId,focus,onView}:PageProps) {
   const [provider,filter]=useState('');
   const hours=rows.filter(r=>r.kind==='availability');
   const patients=new Map(rows.filter(r=>r.kind==='patient').map(r=>[r.id,r]));
+  const invoices=new Map(rows.filter(r=>r.kind==='invoice'&&r.appointmentId).map(r=>[r.appointmentId,r]));
   const visits=rows.filter(r=>r.kind==='appointment');
   const providers=[...new Set<string>(hours.map(r=>r.provider))].sort();
   const names=[...new Set<string>([...providers,...visits.map(r=>r.provider)])].sort();
@@ -112,7 +117,7 @@ export function Schedule({rows,run,recordId,focus,onView}:PageProps) {
     .sort((a,b)=>a.start.localeCompare(b.start))
     .map(r=>{
       const patient=patients.get(r.patientId);
-      return {...r,patient:patient?patient.name+' · '+patient.mrn:'Unavailable',localTime:local(r.start),date:localDay(new Date(r.start))} as Row;
+      return {...r,payment:paymentLabel(invoices.get(r.id)),patient:patient?patient.name+' · '+patient.mrn:'Unavailable',localTime:local(r.start),date:localDay(new Date(r.start))} as Row;
     });
   const month=view==='Month', all=view==='Pending'||view==='List';
   const booking=view==='Book a visit', setup=view==='Provider availability';
@@ -131,6 +136,9 @@ export function Schedule({rows,run,recordId,focus,onView}:PageProps) {
   }
   const format=(key:string)=>new Date(key+'T12:00').toLocaleDateString(undefined,
     month?{month:'long',year:'numeric'}:{day:'numeric',month:'short',year:'numeric'});
+  if(view==='Payment'&&editing&&canCollect(role))return <AppointmentPayment visit={editing}
+    patient={patients.get(editing.patientId)} invoice={invoices.get(editing.id)} run={run}
+    gatewayConfigured={gatewayConfigured} close={()=>open('Day',editing.date)}/>;
   if(booking||setup) return <section className="mg-card mg-panel">
     <div className="mg-list-heading">
       <h2>{setup?'Set schedule':editing?'Reschedule appointment':'Book appointment'}</h2>
@@ -140,7 +148,7 @@ export function Schedule({rows,run,recordId,focus,onView}:PageProps) {
     {booking&&!providers.length?<div className="mg-empty">
       <p>Add provider hours before booking your first visit.</p>
       <button className="mg-primary" onClick={()=>open('Provider availability')}>Set schedule</button>
-    </div>:booking?<Booking rows={rows} run={run} providers={providers} day={day} initialProvider={provider}
+    </div>:booking?<Booking role={role} gatewayConfigured={gatewayConfigured} rows={rows} run={run} providers={providers} day={day} initialProvider={provider}
       visit={editing} saved={date=>{filter('');open('Day',date);}}/>:<>
       <p>Start and end on the hour or half-hour.</p>
       <Form title="Provider availability" fields={{provider:'text',start:'datetime-local',end:'datetime-local'}}
@@ -198,13 +206,14 @@ export function Schedule({rows,run,recordId,focus,onView}:PageProps) {
       <h3>Appointment agenda · {agenda.length} total</h3>
       <p>The agenda includes cancellations and no-shows. Select a calendar date to see its visits.</p>
     </>}
-    <Table rows={agenda} columns={['localTime','patient','provider','status']} actions={r=>
-      ['Scheduled','Confirmed'].includes(r.status)&&<>
+    <Table rows={agenda} columns={['localTime','patient','provider','status',...(canCollect(role)?['payment']:[])]} actions={r=><>
+      {canCollect(role)&&active(r)&&<button onClick={()=>open('Payment',r.date,r)}>Payment</button>}
+      {['Scheduled','Confirmed'].includes(r.status)&&<>
         <button className="mg-primary" onClick={()=>run('appointments.checkin',r)}>Check in</button>
         {r.status==='Scheduled'?<button onClick={()=>run('appointments.confirm',r)}>Confirm</button>:
           <button onClick={()=>run('appointments.noShow',r)}>No show</button>}
         <button onClick={()=>open('Book a visit',r.date,r)}>Reschedule</button>
         <button onClick={()=>{if(window.confirm('Cancel the appointment for '+r.patient+' at '+r.localTime+'?'))void run('appointments.cancel',r);}}>Cancel</button>
-      </>}/>
+      </>}</>}/>
   </section>;
 }

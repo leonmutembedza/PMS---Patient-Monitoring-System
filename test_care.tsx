@@ -2,9 +2,16 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Care, soapNote, calendarDays } from './src/management/Care';
+import { PaymentFields, paymentLabel } from './src/management/AppointmentPayment';
 import { availableSlots } from './src/management/Schedule';
 Object.assign(globalThis, {React});
 
+const methods=renderToStaticMarkup(<PaymentFields booking/>);
+for(const value of ['PesePay','Cash','Medical insurance','Later']) assert.ok(methods.includes('value="'+value+'"'));
+assert.match(methods,/checked="" value="Later"|value="Later"[^>]*checked/);
+assert.equal(paymentLabel({total:1200,paid:0,claim:'Approved'}),'Claim approved · USD 12.00');
+assert.equal(paymentLabel({method:'Cash',total:1200,paid:1200}),'Paid · Cash');
+assert.equal(paymentLabel({method:'PesePay',total:1200,paid:0,checkoutStatus:'Pending'}),'PesePay · Pending · USD 12.00');
 const now = new Date().toISOString();
 const rows = [
   {kind:'patient', id:'p', name:'Demo <A>', mrn:'DEMO-1', status:'Active', monitorId:'m'},
@@ -26,6 +33,8 @@ assert.match(screen('patients','DOCTOR',true,'Admitted'),/Active admissions[\s\S
 assert.doesNotMatch(screen('patients','DOCTOR',true,'Open'),/Demo &lt;A&gt;/);
 assert.doesNotMatch(screen('patients','RECEPTIONIST',true,'Admitted'),/Active admissions/);
 assert.match(screen('appointments'),/Check in/);
+assert.doesNotMatch(screen('appointments','DOCTOR'),/>Payment</);
+assert.match(screen('appointments','RECEPTIONIST'),/>Payment</);
 assert.match(screen('appointments'),/class="mg-visit"[^>]*Demo &lt;A&gt;/);
 assert.doesNotMatch(screen('appointments'),/<select/);
 const week=calendarDays('2025-08-31',[],true);

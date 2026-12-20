@@ -1,5 +1,6 @@
 import { Dashboard } from './RoleDashboard';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { invoke } from '@tauri-apps/api/core';
 import { LayoutGrid, Menu, LogOut, RefreshCw, Search } from 'lucide-react';
 import type { UserSession } from '../types';
@@ -22,6 +23,8 @@ interface Props {
 
 interface Snapshot {
   activity: Row[];
+  gatewayConfigured?:boolean;
+  checkoutUrl?:string;
   checkpoints: Row[];
   staff: Row[];
   rows: Row[];
@@ -85,10 +88,20 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       const result=await invoke<Snapshot>('management_command',{department:dept,action,data,version:snapshot?.version ?? 0});
       if (current!==sequence.current) return false;
       setSnapshot(result);
+      if(result.checkoutUrl){
+        try {await openUrl(result.checkoutUrl);}
+        catch {setError('Could not open the browser. Resume checkout to retry.');}
+      }
       if (action!=='load') setNotice('Saved');
       return true;
     } catch (e) {
       if (current===sequence.current) {
+        if(action==='appointments.checkout') {
+          try {
+            const updated=await invoke<Snapshot>('management_command',{department:dept,action:'load',data:{},version:0});
+            if(current===sequence.current)setSnapshot(updated);
+          } catch {setSnapshot(undefined);}
+        }
         setError(String(e));
         if (action==='load'||/denied|sign in/i.test(String(e))) setSnapshot(undefined);
       }

@@ -265,6 +265,15 @@ pub(super) fn apply(
             let event = required(data, "event")?;
             let reason = required(data, "reason")?;
             let invoice = find_mut(rows, "invoice", &required(data, "invoiceId")?)?;
+            if invoice["checkoutLocked"] == true {
+                return Err("Check the outstanding PesePay checkout first".into());
+            }
+            if event == "Payment"
+                && invoice["appointmentId"].is_string()
+                && invoice["claim"] == "Submitted"
+            {
+                return Err("Record the insurer decision first".into());
+            }
             let total = invoice["total"].as_i64().ok_or("Missing invoice total")?;
             let paid = invoice["paid"]
                 .as_i64()
@@ -285,6 +294,12 @@ pub(super) fn apply(
             }
             invoice["total"] = json!(new_total);
             invoice["paid"] = json!(new_paid);
+            if invoice["appointmentId"].is_string()
+                && event == "Payment"
+                && invoice["claim"] != "Approved"
+            {
+                invoice["method"] = json!("Manual");
+            }
             json!({"kind":"payment","event":event,"reference":reference,"reason":reason,
                 "invoiceId":invoice["id"],"patientId":invoice["patientId"],"service":invoice["service"],
                 "amount":cash,"adjustment":adjustment,"balance":new_total-new_paid,"currency":"USD"})
@@ -293,6 +308,14 @@ pub(super) fn apply(
             let status = required(data, "status")?;
             let policy = required(data, "policy")?;
             let invoice = find_mut(rows, "invoice", &required(data, "invoiceId")?)?;
+            if invoice["checkoutLocked"] == true
+                || (invoice["appointmentId"].is_string() && invoice["paid"] == invoice["total"])
+            {
+                return Err("No claim can be submitted for this invoice".into());
+            }
+            if invoice["appointmentId"].is_string() && status == "Submitted" {
+                invoice["method"] = json!("Medical insurance");
+            }
             match (invoice["claim"].as_str(), status.as_str()) {
                 (Some("None" | "Denied"), "Submitted")
                 | (Some("Submitted"), "Approved" | "Denied") => (),
@@ -444,7 +467,7 @@ fn loan_cannot_overlap_or_cross_maintenance() {
     assert_eq!(rows[0]["status"], "Maintenance");
 }
 
-fn cents(data: &Value, key: &str) -> Result<i64, String> {
+pub(super) fn cents(data: &Value, key: &str) -> Result<i64, String> {
     let money = required(data, key)?;
     let (whole, frac) = money.split_once('.').unwrap_or((&money, "00"));
     if whole.is_empty()

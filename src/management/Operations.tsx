@@ -129,13 +129,13 @@ export function Operations(props:PageProps) {
       <Table rows={services.map(s=>({...s,price:usd(s.price)}))} columns={['name','price']}/>
       <h3>Invoices</h3>
       <Table rows={invoices.map(i=>({...i,invoice:i.id.slice(0,8),price:usd(i.price),total:usd(i.total),paid:usd(i.paid),due:usd(i.total-i.paid)}))}
-        columns={['invoice','at','patient','service','price','quantity','total','paid','due','claim']}/>
+        columns={['invoice','at','patient','service','method','price','quantity','total','paid','due','claim']}/>
       <h3>Ledger and receipts</h3>
       <Table rows={records('payment').map(p=>({...p,invoice:p.invoiceId.slice(0,8),amount:usd(p.amount),adjustment:usd(p.adjustment),balance:usd(p.balance)}))}
-        columns={['at','invoice','patient','event','amount','adjustment','balance','reference','reason','actor']}
-        actions={p=><button type="button" onClick={async()=>{if(await run('billing.receipt',{id:p.id}))download('receipt', {department:props.department,invoice:p.invoiceId,reference:p.reference,event:p.event,amount:p.amount,adjustment:p.adjustment,balance:p.balance,at:p.at});}}>Receipt</button>}/>
+        columns={['at','invoice','patient','event','method','amount','adjustment','balance','reference','reason','actor']}
+        actions={p=><button type="button" onClick={async()=>{if(await run('billing.receipt',{id:p.id}))download('receipt', {department:props.department,invoice:p.invoiceId,reference:p.reference,method:p.method,event:p.event,amount:p.amount,adjustment:p.adjustment,balance:p.balance,at:p.at});}}>Receipt</button>}/>
       <h3>Claim history</h3>
-      <Table rows={records('claim').map(c=>({...c,invoice:c.invoiceId.slice(0,8)}))} columns={['at','invoice','patient','policy','status','actor']}/>
+      <Table rows={records('claim').map(c=>({...c,invoice:c.invoiceId.slice(0,8)}))} columns={['at','invoice','patient','insurer','policy','status','actor']}/>
     </>;
   }
   if (page==='expenses') return <>

@@ -18,6 +18,7 @@ async function smoke() {
   }
   const at=(h,m=0)=>{const date=new Date();date.setHours(h,m,0,0);return date.toISOString();};
   const bookings=[{kind:'appointment',id:'a',patientId:'p',provider:'Demo provider',status:'Scheduled',start:at(9)}];
+  const invoices=[];
   let directory=[{id:'ICU',name:'Intensive Care Unit'},{id:'ED',name:'Emergency Department'}];
   window.__TAURI_INTERNALS__ = {
     async invoke(command,args) {
@@ -32,15 +33,37 @@ async function smoke() {
         roles:['ADMIN'], departments:['ICU','ED'], permissions:['management:read','monitoring:read','administration:manage'],
       };
       if(command==='management_command'&&args.action==='appointments.book') {
-        if(args.data.start!==at(9,30)||args.data.patientId!=='p'||args.data.provider!=='Demo provider')
+        const insured=args.data.start===at(10);
+        if((!insured&&args.data.start!==at(9,30))||args.data.patientId!=='p'||args.data.provider!=='Demo provider')
           throw Error('Incorrect booking data');
-        bookings.push({...args.data,id:'booked',status:'Scheduled',kind:'appointment'});
+        const payment=args.data.payment;
+        if(insured){
+          if(payment?.method!=='Medical insurance'||payment.policy!=='TEST-1'||payment.insurer!=='Demo plan'||payment.amountUsd!=='20')
+            throw Error('Incorrect insurance claim');
+          invoices.push({kind:'invoice',id:'claim',appointmentId:'insured',patientId:'p',total:2000,paid:0,method:'Medical insurance',claim:'Submitted'});
+        }else{
+          if(payment?.method!=='Cash'||payment.amountUsd!=='15.25'||payment.received!==true)throw Error('Incorrect booking receipt');
+          invoices.push({kind:'invoice',id:'cash',appointmentId:'booked',patientId:'p',total:1525,paid:1525,method:'Cash'});
+        }
+        bookings.push({...args.data,id:insured?'insured':'booked',status:'Scheduled',kind:'appointment'});
+      }
+      if(command==='management_command'&&args.action==='appointments.payment'){
+        if(args.data.appointmentId!=='a'||args.data.method!=='PesePay'||args.data.amountUsd!=='12')throw Error('Wrong payment request');
+        invoices.push({kind:'invoice',id:'online',appointmentId:'a',patientId:'p',total:1200,paid:0,method:'PesePay',checkoutStatus:'Ready'});
+      }
+      if(command==='management_command'&&args.action==='appointments.checkout'){
+        const invoice=invoices.find(i=>i.id===args.data.invoiceId);
+        if(args.data.checkOnly){
+          if(!invoice.checkoutLocked)throw Error('No pending checkout');
+          Object.assign(invoice,{checkoutLocked:false,checkoutStatus:'SUCCESS',paid:1200});
+        }else Object.assign(invoice,{checkoutLocked:true,checkoutStatus:'PENDING'});
       }
       if(command==='management_command') return {
+        gatewayConfigured:true,
         version:0,role:'ADMIN',monitorPatients:{},activity:[],checkpoints:[],staff:[],
         pages:['patients','appointments','queue','encounters','beds','prescriptions','laboratory','inventory','equipment','billing','expenses','reports','staff','history','courses','tasks','reminders'],
-        rows:[{id:'p',kind:'patient',name:'Demo patient',mrn:'DEMO-1',status:'Active'},
-          ...bookings,{kind:'availability',id:'hours',provider:'Demo provider',start:at(9),end:at(11)},
+        rows:[{id:'p',kind:'patient',name:'Demo patient',mrn:'DEMO-1',status:'Active',insurance:'Demo plan',policy:'TEST-1'},
+          ...bookings,...invoices,{kind:'availability',id:'hours',provider:'Demo provider',start:at(9),end:at(11)},
           {kind:'invoice',id:'inv',patientId:'p',total:100,paid:0},
           {id:'r',kind:'result',labId:'l',patientId:'p',at:'2026-01-03T11:00:00Z',name:'Example',value:'7',units:'units',stage:'Reported'}],
       };
@@ -144,8 +167,38 @@ async function smoke() {
       await check(()=>inMain('09:30')&&!inMain('09:00'),'Available slots');
       inMain('09:30').click();
       await check(()=>inMain('Book visit')?.matches(':enabled'),'Slot selected');
+      const method=value=>document.querySelector('input[name=method][value="'+value+'"]');
+      const setFee=amount=>{
+        const fee=document.querySelector('input[name=fee]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(fee,amount);
+        fee.dispatchEvent(new Event('input',{bubbles:true}));
+      };
+      if(!method('Later').checked)throw Error('Booking must allow deferred payment');
+      method('Medical insurance').click();
+      await check(()=>document.querySelector('input[name=insurer]')?.required&&document.querySelector('input[name=policy]')?.required,'Claim fields');
+      method('Cash').click();
+      await check(()=>document.querySelector('input[name=received]')?.required,'Cash confirmation');
+      setFee('15.25');
+      await wait();
+      document.querySelector('input[name=received]').click();
       inMain('Book visit').click();
       await check(()=>document.querySelectorAll('.mg-table tbody tr').length===2,'Saved appointment');
+      await check(()=>document.body.textContent.includes('Paid · Cash'),'Cash receipt');
+      inMain('Payment').click();
+      await check(()=>method('PesePay'),'Payment panel');
+      method('PesePay').click();
+      await check(()=>document.querySelector('input[name=fee]'),'PesePay amount');
+      setFee('12');
+      await wait();
+      inMain('Save payment details').click();
+      await check(()=>inMain('Open PesePay checkout')?.matches(':enabled'),'Checkout ready');
+      inMain('Open PesePay checkout').click();
+      await check(()=>inMain('Check status')?.matches(':enabled'),'Pending checkout');
+      inMain('Check status').click();
+      await check(()=>document.body.textContent.includes('Paid · PesePay'),'Payment verified');
+      await check(()=>inMain('Close')?.matches(':enabled'),'Payment close enabled');
+      inMain('Close').click();
+      await check(()=>inMain('Month'),'Back to paid agenda');
       inMain('Month').click();
       await check(()=>document.querySelectorAll('.mg-visit').length===2,'Booked visit on calendar');
       document.querySelector('[data-view="Provider availability"]').click();
@@ -156,6 +209,23 @@ async function smoke() {
       await check(()=>inMain('09:00')&&!inMain('09:30'),'Reschedule excludes occupied time');
       inMain('Close').click();
       await check(()=>event(),'Close booking');
+      event().closest('button').click();
+      await check(()=>inMain('Day')?.getAttribute('aria-pressed')==='true','Day for insured booking');
+      inMain('Book appointment').click();
+      await check(()=>byLabel('Patient'),'Second booking');
+      byLabel('Patient').click();
+      await check(()=>document.querySelector('dialog[open] button[value=p]'),'Insurance picker');
+      document.querySelector('dialog[open] button[value=p]').click();
+      await check(()=>inMain('10:00'),'Insurance slot');
+      inMain('10:00').click();
+      method('Medical insurance').click();
+      await check(()=>document.querySelector('input[name=policy]')?.value==='TEST-1','Insurance prefill');
+      setFee('20');
+      await wait();
+      inMain('Book visit').click();
+      await check(()=>document.querySelector('.mg-table')?.textContent.includes('Claim submitted · USD 20.00')
+        &&byLabel('Refresh records').matches(':enabled')&&!document.querySelector('.management form[data-dirty=yes]'),
+        'Submitted claim stays unpaid');
     }
   }
   document.querySelector('[aria-label="Collapse navigation"]').click();

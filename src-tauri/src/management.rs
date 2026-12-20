@@ -1,6 +1,7 @@
 //! Single-workstation synthetic management records. Never feed rows to AI or simulation.
 mod care;
 mod operations;
+mod payments;
 
 use crate::{auth::AuthStore, engine::SimulationManager};
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -17,6 +18,7 @@ struct Context {
     id: String,
     now: String,
     monitor_ids: Vec<String>,
+    gateway: Option<Value>,
     staff: Vec<crate::auth::UserSummary>,
 }
 
@@ -103,6 +105,24 @@ fn visible(rows: Vec<Value>, role: &str) -> Vec<Value> {
                 "prescription" | "dispense" | "administration" => has("prescriptions"),
                 "lab" | "result" => has("laboratory"),
                 "asset" | "loan" | "assetreturn" => has("equipment"),
+                "invoice" if role == "RECEPTIONIST" && row["appointmentId"].is_string() => {
+                    row.as_object_mut()?.retain(|k, _| {
+                        matches!(
+                            k.as_str(),
+                            "kind"
+                                | "id"
+                                | "appointmentId"
+                                | "total"
+                                | "paid"
+                                | "method"
+                                | "claim"
+                                | "attemptId"
+                                | "checkoutLocked"
+                                | "checkoutStatus"
+                        )
+                    });
+                    true
+                }
                 "service" | "invoice" | "payment" | "claim" => has("billing"),
                 "expense" | "export" => has("reports"),
                 "reminders" => has("reminders"),
@@ -398,7 +418,25 @@ fn execute(
                             |r| r.get(0),
                         )
                         .map_err(storage)?;
-                    rows = serde_json::from_str(&snapshot).map_err(|_| "Invalid checkpoint")?;
+                    let restored: Vec<Value> =
+                        serde_json::from_str(&snapshot).map_err(|_| "Invalid checkpoint")?;
+                    let protected = |records: &[Value]| {
+                        records
+                            .iter()
+                            .filter(|r| {
+                                r["kind"] == "invoice"
+                                    && (r["checkoutLocked"] == true
+                                        || r["checkoutStatus"] == "SUCCESS")
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    };
+                    if protected(&rows) != protected(&restored) {
+                        return Err(
+                            "Cannot overwrite a pending or verified PesePay checkout".into()
+                        );
+                    }
+                    rows = restored;
                 }
                 // Before a restore, preserve the current version for undo.
                 tx.execute(
@@ -417,6 +455,32 @@ fn execute(
             "tasks" => task(&mut rows, ctx, action, data, &tx)?,
             "courses" => training(&mut rows, ctx, action, data)?,
             "staff" => shift(&mut rows, ctx, action, data, &tx)?,
+            "appointments" if action == "appointments.payment" => {
+                payments::collect(&mut rows, ctx, &required(data, "appointmentId")?, data)?;
+            }
+            "appointments" if action == "appointments.book" => {
+                care::apply(&mut rows, ctx, action, data)?;
+                if !data["payment"].is_null() {
+                    payments::collect(&mut rows, ctx, &ctx.id, &data["payment"])?;
+                }
+            }
+            "appointments" if action == "appointments.checkout" => {
+                payments::checkout(&mut rows, ctx, data, ctx.gateway.as_ref())?;
+            }
+            "appointments" if matches!(action, "appointments.cancel" | "appointments.noShow") => {
+                let id = required(data, "id")?;
+                if rows.iter().any(|r| {
+                    r["kind"] == "invoice"
+                        && r["appointmentId"] == id
+                        && (r["checkoutLocked"] == true || r["claim"] == "Submitted")
+                }) {
+                    return Err(
+                        "Resolve the pending checkout or claim before changing this appointment"
+                            .into(),
+                    );
+                }
+                care::apply(&mut rows, ctx, action, data)?;
+            }
             "patients" | "appointments" | "queue" | "encounters" | "beds" => {
                 care::apply(&mut rows, ctx, action, data)?
             }
@@ -469,7 +533,7 @@ fn execute(
 }
 
 #[tauri::command]
-pub fn management_command(
+pub async fn management_command(
     app: tauri::AppHandle,
     auth: State<'_, Arc<Mutex<AuthStore>>>,
     sim: State<'_, Arc<SimulationManager>>,
@@ -478,51 +542,82 @@ pub fn management_command(
     data: Value,
     version: i64,
 ) -> Result<Value, String> {
-    let store = auth.lock().map_err(|_| "Session unavailable")?;
-    let session = store.current_session().ok_or("Please sign in again")?;
-    if !store.has_permission("management", "read") || !session.departments.contains(&department) {
-        let _ = store.record_security_event("AUTHORIZATION_DENIED", "management", "access");
-        return Err("Department access denied".into());
-    }
-    let role = session.roles.first().ok_or("Role required")?.clone();
-    let mut monitors = serde_json::Map::new();
-    if pages(&role).contains(&"encounters") && store.has_permission("patients", "read") {
-        for p in sim
-            .get_ward_state()
-            .patients
-            .into_iter()
-            .filter(|p| p.department == department)
+    // Never hold the authentication mutex or a SQLite transaction across a network request.
+    let dispatch = |version: i64, gateway: Option<Value>| -> Result<Value, String> {
+        let store = auth.lock().map_err(|_| "Session unavailable")?;
+        let session = store.current_session().ok_or("Please sign in again")?;
+        if !store.has_permission("management", "read") || !session.departments.contains(&department)
         {
-            monitors.insert(p.id, json!(format!("{} · {}", p.bed, p.name)));
+            let _ = store.record_security_event("AUTHORIZATION_DENIED", "management", "access");
+            return Err("Department access denied".into());
         }
-    }
-    let mut ctx = Context {
-        staff: if role == "ADMIN" {
-            store
-                .list_users()
-                .map_err(|e| e.to_string())?
+        let role = session.roles.first().ok_or("Role required")?.clone();
+        let mut monitors = serde_json::Map::new();
+        if pages(&role).contains(&"encounters") && store.has_permission("patients", "read") {
+            for p in sim
+                .get_ward_state()
+                .patients
                 .into_iter()
-                .filter(|u| u.departments.contains(&department))
-                .collect()
-        } else {
-            vec![]
-        },
-        actor: session.user_id,
-        department,
-        role,
-        monitor_ids: monitors.keys().cloned().collect(),
-        id: Uuid::new_v4().to_string(),
-        ..Default::default()
+                .filter(|p| p.department == department)
+            {
+                monitors.insert(p.id, json!(format!("{} · {}", p.bed, p.name)));
+            }
+        }
+        let mut ctx = Context {
+            staff: if role == "ADMIN" {
+                store
+                    .list_users()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .filter(|u| u.departments.contains(&department))
+                    .collect()
+            } else {
+                vec![]
+            },
+            actor: session.user_id,
+            department: department.clone(),
+            gateway,
+            role,
+            monitor_ids: monitors.keys().cloned().collect(),
+            id: Uuid::new_v4().to_string(),
+            ..Default::default()
+        };
+        let path = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| "Data folder unavailable")?
+            .join("pms-management-demo.sqlite3");
+        let mut db = Connection::open(path).map_err(storage)?;
+        let mut response = execute(&mut db, &mut ctx, &action, &data, version)?;
+        response["monitorPatients"] = Value::Object(monitors);
+        response["staff"] = json!(ctx.staff);
+        response["gatewayConfigured"] = json!(payments::config().is_ok());
+        Ok(response)
     };
-    let path = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "Data folder unavailable")?
-        .join("pms-management-demo.sqlite3");
-    let mut db = Connection::open(path).map_err(storage)?;
-    let mut response = execute(&mut db, &mut ctx, &action, &data, version)?;
-    response["monitorPatients"] = Value::Object(monitors);
-    response["staff"] = json!(ctx.staff);
+    if action != "appointments.checkout" {
+        return dispatch(version, None);
+    }
+    payments::config()?;
+    let reserved = dispatch(version, None)?;
+    let next = reserved["version"].as_i64().ok_or("Missing version")?;
+    let invoice = reserved["rows"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|r| r["kind"] == "invoice" && r["id"] == data["invoiceId"])
+        })
+        .ok_or("Missing appointment invoice")?;
+    let check_only = data["checkOnly"] == true;
+    let result = payments::request(invoice, check_only).await?;
+    let mut response = dispatch(next, Some(result.clone()))?;
+    if !check_only
+        && matches!(
+            result["status"].as_str(),
+            Some("INITIATED" | "PENDING" | "PROCESSING" | "PARTIALLY_PAID")
+        )
+    {
+        response["checkoutUrl"] = result["redirectUrl"].clone();
+    }
     Ok(response)
 }
 

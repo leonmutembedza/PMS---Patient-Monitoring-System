@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "test": "npm run test:dsp && npm run test:ui && npm run test:management && npm run test:rust",
-    "test:management": "tsx test_management.tsx && tsx test_care.tsx && tsx test_operations.ts",
+    "test:management": "tsx test_management.tsx && tsx test_care.tsx && tsx test_operations.ts && node scripts/test-pesepay.mjs",
     "test:dsp": "tsx test_dsp.ts",
     "test:ui": "tsx test_ui_logic.ts",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --no-default-features",

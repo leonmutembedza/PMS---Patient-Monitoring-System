@@ -6,6 +6,7 @@ export type Row = Record<string, any>;
 export interface PageProps {
   staff?:Row[];
   focus?:string;
+  gatewayConfigured?:boolean;
   onView?: (view:string)=>void;
   patientId?: string;
   recordId?: string;
