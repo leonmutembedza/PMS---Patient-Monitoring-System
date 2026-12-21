@@ -100,11 +100,11 @@ function Booking({rows,run,day,providers,initialProvider,visit,saved,role,gatewa
   </form>;
 }
 
-export function Schedule({rows,run,recordId,focus,onView,role,gatewayConfigured}:PageProps) {
+export function Schedule({calendarStart,rows,run,recordId,focus,onView,role,gatewayConfigured}:PageProps) {
   const linked=rows.find(r=>r.kind==='appointment'&&r.id===recordId);
   const today=localDay(new Date());
   const [day,setDay]=useState(()=>linked?localDay(new Date(linked.start)):today);
-  const [view,setView]=useState(focus||(linked?'Day':'Month'));
+  const [view,setView]=useState(focus||(linked?'Day':calendarStart||'Month'));
   const [editing,edit]=useState<Row>();
   const [provider,filter]=useState('');
   const hours=rows.filter(r=>r.kind==='availability');

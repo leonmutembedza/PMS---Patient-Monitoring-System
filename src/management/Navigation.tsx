@@ -49,9 +49,9 @@ export function Navigation({links,page,focus,pending,name,role,compact,expand,cl
   compact:boolean; expand:()=>void; close:()=>void; go:(page:string,id?:string,focus?:string)=>void;
 }) {
   const active=sections.find(([, ,items])=>items.some(([key])=>page===key))?.[0];
-  const [opened,setOpen]=useState<string[]>([]);
+  const [opened,setOpen]=useState(active);
   useEffect(()=>{
-    if(active) setOpen(old=>old.includes(active)?old:[...old,active]);
+    setOpen(active);
   },[active,page,focus]);
   const initials=name.split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase();
   return <nav aria-label="Management">
@@ -64,7 +64,7 @@ export function Navigation({links,page,focus,pending,name,role,compact,expand,cl
         (target!=='Open'&&target!=='Admitted'||links.includes('encounters')));
       if(!visible.length) return null;
       const group=items.length>1;
-      const open=group&&!compact&&opened.includes(title);
+      const open=group&&!compact&&opened===title;
       const count=[...new Set(visible.map(([key])=>key))].reduce((n,key)=>n+(pending[key]??0),0);
       const current=visible.find(([key,,target])=>key===page&&target===focus)??visible.find(([key])=>key===page);
       return <div key={title}>
@@ -73,7 +73,7 @@ export function Navigation({links,page,focus,pending,name,role,compact,expand,cl
           aria-current={!group&&current?'page':undefined} onClick={()=>{
             if(!group) return go(visible[0][0]);
             expand();
-            setOpen(old=>open?old.filter(item=>item!==title):[...new Set([...old,title])]);
+            setOpen(open?undefined:title);
           }}>
           <i><Icon size={18}/></i><span>{title}</span>
           {count>0&&<b className="mg-badge" aria-label={count+' pending'}>{count}</b>}

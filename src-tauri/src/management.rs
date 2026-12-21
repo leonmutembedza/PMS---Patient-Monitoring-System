@@ -13,6 +13,7 @@ use uuid::Uuid;
 #[derive(Default)]
 struct Context {
     actor: String,
+    actor_name: String,
     department: String,
     role: String,
     id: String,
@@ -307,6 +308,31 @@ fn shift(
     data: &Value,
     db: &Connection,
 ) -> Result<(), String> {
+    if matches!(action, "clock.in" | "clock.out") {
+        let own = |r: &&Value| r["kind"] == "shift" && r["staffId"] == ctx.actor;
+        let present = rows.iter().filter(own).find(|r| r["status"] == "Present");
+        if action == "clock.out" {
+            let id = required(present.ok_or("Clock in first")?, "id")?;
+            return shift(rows, ctx, "staff.leave", &json!({"id":id}), db);
+        }
+        if present.is_some() {
+            return Err("Already clocked in".into());
+        }
+        let current = rows.iter().filter(own).find(|r| {
+            r["status"] == "Scheduled"
+                && r["start"].as_str().is_some_and(|v| v <= ctx.now.as_str())
+                && r["end"].as_str().is_some_and(|v| v > ctx.now.as_str())
+        });
+        if let Some(row) = current {
+            let id = required(row, "id")?;
+            return shift(rows, ctx, "staff.arrive", &json!({"id":id}), db);
+        }
+        rows.push(
+            json!({"kind":"shift","id":ctx.id,"staffId":ctx.actor,"name":ctx.actor_name,
+            "status":"Present","arrival":ctx.now,"clockedInBy":ctx.actor}),
+        );
+        return Ok(());
+    }
     if action == "staff.schedule" {
         let id = required(data, "staffId")?;
         let user = ctx
@@ -342,13 +368,30 @@ fn shift(
         }
         rows.push(json!({"kind":"shift","id":ctx.id,"staffId":id,"name":user.display_name,"start":start,"end":end,"status":"Scheduled"}));
     } else {
-        let row = find_mut(rows, "shift", &required(data, "id")?)?;
+        let id = required(data, "id")?;
+        let staff = find_mut(rows, "shift", &id)?["staffId"].clone();
+        if action == "staff.arrive"
+            && rows
+                .iter()
+                .any(|r| r["kind"] == "shift" && r["staffId"] == staff && r["status"] == "Present")
+        {
+            return Err("Already clocked in".into());
+        }
+        let row = find_mut(rows, "shift", &id)?;
         match (action, row["status"].as_str()) {
             ("staff.arrive", Some("Scheduled")) => {
                 row["status"] = json!("Present");
                 row["arrival"] = json!(ctx.now);
+                row["clockedInBy"] = json!(ctx.actor);
             }
             ("staff.leave", Some("Present")) => {
+                if row["arrival"]
+                    .as_str()
+                    .is_some_and(|v| v > ctx.now.as_str())
+                {
+                    return Err("Clock-out precedes clock-in".into());
+                }
+                row["clockedOutBy"] = json!(ctx.actor);
                 row["status"] = json!("Complete");
                 row["departure"] = json!(ctx.now);
             }
@@ -369,7 +412,9 @@ fn execute(
 ) -> Result<Value, String> {
     let allowed = pages(&ctx.role);
     let page = action.split('.').next().unwrap_or("");
-    if allowed.is_empty() || (action != "load" && !allowed.contains(&page)) {
+    if allowed.is_empty()
+        || (!matches!(action, "load" | "clock.in" | "clock.out") && !allowed.contains(&page))
+    {
         return Err("Workspace action denied".into());
     }
     let tx = db
@@ -454,7 +499,7 @@ fn execute(
             "reminders" if action == "reminders.save" => reminder_settings(&mut rows, data)?,
             "tasks" => task(&mut rows, ctx, action, data, &tx)?,
             "courses" => training(&mut rows, ctx, action, data)?,
-            "staff" => shift(&mut rows, ctx, action, data, &tx)?,
+            "staff" | "clock" => shift(&mut rows, ctx, action, data, &tx)?,
             "appointments" if action == "appointments.payment" => {
                 payments::collect(&mut rows, ctx, &required(data, "appointmentId")?, data)?;
             }
@@ -526,8 +571,13 @@ fn execute(
             .map_err(storage)?;
     }
     tx.commit().map_err(storage)?;
+    let mine: Vec<Value> = rows
+        .iter()
+        .filter(|r| r["kind"] == "shift" && r["staffId"] == ctx.actor)
+        .cloned()
+        .collect();
     Ok(
-        json!({"rows":visible(rows,&ctx.role),"pages":allowed,"version":current,"role":ctx.role,
+        json!({"myShifts":mine,"rows":visible(rows,&ctx.role),"pages":allowed,"version":current,"role":ctx.role,
         "activity":activity,"checkpoints":checkpoints}),
     )
 }
@@ -575,6 +625,7 @@ pub async fn management_command(
                 vec![]
             },
             actor: session.user_id,
+            actor_name: session.display_name,
             department: department.clone(),
             gateway,
             role,
@@ -672,6 +723,35 @@ mod tests {
             json!([])
         );
     }
+    #[test]
+    fn personal_clock_is_scoped_and_persistent() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let mut ctx = Context {
+            role: "NURSE".into(),
+            actor: "me".into(),
+            actor_name: "Demo".into(),
+            department: "ED".into(),
+            id: "s".into(),
+            ..Default::default()
+        };
+        let input = json!({"staffId":"other","arrival":"fake"});
+        assert!(execute(&mut db, &mut ctx, "clock.out", &input, 0).is_err());
+        let saved = execute(&mut db, &mut ctx, "clock.in", &input, 0).unwrap();
+        assert_eq!(saved["myShifts"][0]["staffId"], "me");
+        assert_ne!(saved["myShifts"][0]["arrival"], "fake");
+        assert!(execute(&mut db, &mut ctx, "clock.in", &input, 1).is_err());
+        ctx.actor = "other".into();
+        assert_eq!(
+            execute(&mut db, &mut ctx, "load", &input, 1).unwrap()["myShifts"],
+            json!([])
+        );
+        assert!(execute(&mut db, &mut ctx, "clock.out", &input, 1).is_err());
+        ctx.actor = "me".into();
+        let done = execute(&mut db, &mut ctx, "clock.out", &input, 1).unwrap();
+        assert!(done["myShifts"][0]["departure"].is_string());
+        assert_eq!(done["myShifts"][0]["status"], "Complete");
+    }
+
     #[test]
     fn shifts_require_active_staff_and_ordered_attendance() {
         let db = Connection::open_in_memory().unwrap();

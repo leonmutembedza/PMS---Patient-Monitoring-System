@@ -1,8 +1,10 @@
+import { Settings, usePreferences } from './Settings';
+import type { Appearance } from '../services/appearance';
 import { Dashboard } from './RoleDashboard';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { invoke } from '@tauri-apps/api/core';
-import { LayoutGrid, Menu, LogOut, RefreshCw, Search } from 'lucide-react';
+import { Clock, X, LayoutGrid, Menu, LogOut, RefreshCw, Search } from 'lucide-react';
 import type { UserSession } from '../types';
 import { menu, Navigation } from './Navigation';
 import { useDirectory } from '../components/DepartmentDirectory';
@@ -18,11 +20,14 @@ interface Props {
   onLogout: () => void;
   onAdmin: () => void;
   appearance?: ReactNode;
+  mode:Appearance;
+  setMode:(mode:Appearance)=>void;
   openMonitor?: (id: string) => void;
 }
 
 interface Snapshot {
   activity: Row[];
+  myShifts?:Row[];
   gatewayConfigured?:boolean;
   checkoutUrl?:string;
   checkpoints: Row[];
@@ -35,16 +40,52 @@ interface Snapshot {
 }
 
 
+function attendance(rows:Row[]):Row[]{
+  const local=(value:string)=>value && new Date(value).toLocaleString();
+  return rows.filter(r=>r.kind==='shift').sort((a,b)=>
+    Number(b.status==='Present')-Number(a.status==='Present')||(b.arrival||b.start).localeCompare(a.arrival||a.start)
+  ).map(r=>{
+    const minutes=Math.floor((Date.parse(r.departure)-Date.parse(r.arrival))/60000);
+    return {...r,start:local(r.start),end:local(r.end),clockIn:local(r.arrival),clockOut:local(r.departure),
+      duration:Number.isFinite(minutes)?Math.floor(minutes/60)+'h '+minutes%60+'m':undefined};
+  });
+}
+
+function TimeClock({rows,department,run,busy,error}:{rows:Row[];department:string;run:PageProps['run'];busy:boolean;error:string}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const history=attendance(rows);
+  const active=history.find(r=>r.status==='Present');
+  const label=active?'Clock out':'Clock in';
+  return <>
+    <button aria-label="My time clock" title="My time clock" onClick={()=>dialog.current?.showModal()}>
+      <Clock size={17}/>{active?'On duty':'Time clock'}
+    </button>
+    <dialog ref={dialog} className="mg-clock" aria-label="My attendance">
+      <div className="mg-list-heading"><h2>My attendance</h2>
+        <button aria-label="Close time clock" onClick={()=>dialog.current?.close()}><X size={16}/></button></div>
+      <section className="mg-card mg-list-heading">
+        <div><strong>{department} · {active?'On duty':'Off duty'}</strong>
+          <p aria-live="polite">{active?'Clocked in '+active.clockIn:'Clock in when you start work.'}</p></div>
+        <button className="mg-primary" disabled={busy} onClick={()=>run(active?'clock.out':'clock.in',{})}>
+          <Clock size={16}/>{label}</button>
+      </section>
+      {error&&<p role="alert">{error}</p>}
+      <h3>Shift history</h3>
+      <p>Times are local. Signing out of PMS leaves your shift open.</p>
+      <Table rows={history} columns={['status','start','end','clockIn','clockOut','duration']}/>
+    </dialog>
+  </>;
+}
+
 function Staff({staff,rows,run}:PageProps & {staff:Row[]}) {
   const people=Object.fromEntries(staff.filter(u=>u.status==='ACTIVE').map(u=>[u.user_id,u.display_name+' · '+u.username]));
-  const local=(value:string)=>value && new Date(value).toLocaleString();
   return <>
     <Table rows={staff.map(u=>({...u, name:u.display_name,role:u.roles.join(', ')}))} columns={['name','username','role','status']}/>
     <Form title="Schedule shift · local time" fields={{staffId:people,start:'datetime-local',end:'datetime-local'}}
       onSave={d=>run('staff.schedule',{...d,start:new Date(d.start).toISOString(),end:new Date(d.end).toISOString()})}/>
     <h3>Attendance</h3>
-    <Table rows={rows.filter(r=>r.kind==='shift').map(r=>({...r,start:local(r.start),end:local(r.end),arrival:local(r.arrival),departure:local(r.departure)}))}
-      columns={['name','start','end','status','arrival','departure']} actions={r=>r.status==='Complete'?null:
+    <Table rows={attendance(rows)}
+      columns={['name','start','end','status','clockIn','clockOut','duration']} actions={r=>r.status==='Complete'?null:
         <button onClick={()=>run(r.status==='Scheduled'?'staff.arrive':'staff.leave',{id:r.id})}>{r.status==='Scheduled'?'Clock in':'Clock out'}</button>}/>
   </>;
 }
@@ -53,7 +94,9 @@ function canLeave() {
   return !document.querySelector('.management form[data-dirty=yes]') || window.confirm('Discard unsaved form changes?');
 }
 
-export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,openMonitor}:Props) {
+export function ManagementApp({mode,setMode,session,onSwitch,onLogout,onAdmin,appearance,openMonitor}:Props) {
+  const preferences=usePreferences(session.user_id);
+  const {prefs}=preferences;
   const {departments}=useDirectory();
   const [selection,setDept]=useState(departments[0]?.id ?? '');
   const dept=departments.find(d=>d.id===selection)?.id ?? departments[0]?.id ?? '';
@@ -120,10 +163,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
   const go=(next:string,id='',focus='')=>{
     if(busy||!canLeave()) return;
     showDrawer(false);
-    if(next==='settings'){
-      if(session.permissions.includes('administration:manage')) onAdmin();
-      return;
-    }
+
     setRoute(n=>n+1);
     setView(focus);
     setTarget(id||focus?{id,focus}:undefined);
@@ -143,15 +183,15 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
     element?.scrollIntoView({block:"center"});
     (element??root)?.focus({preventScroll:true});
   },[target,route]);
-  const links=Object.keys(menu).filter(k=>k==='dashboard'||(k==='settings'?session.permissions.includes('administration:manage'):snapshot?.pages.includes(k)));
+  const links=Object.keys(menu).filter(k=>k==='dashboard'||k==='settings'||snapshot?.pages.includes(k));
   const stats=overview(snapshot?.rows ?? []);
   const pending=pendingCounts(stats);
   pending.tasks=snapshot?.rows.filter(r=>r.kind==='task'&&r.status==='Open').length??0;
-  const props:PageProps|undefined=snapshot && {...snapshot,page,run,department:dept,patientId,recordId:target?.id,focus:target?.focus,onView:next=>{setView(next);main.current?.scrollTo(0,0);},
+  const props:PageProps|undefined=snapshot && {...snapshot,page,run,calendarStart:prefs.start,department:dept,patientId,recordId:target?.id,focus:target?.focus,onView:next=>{setView(next);main.current?.scrollTo(0,0);},
     openMonitor:openMonitor ? id=>{if(canLeave()) openMonitor(id);} : undefined};
   const types=Object.entries(searchTypes).filter(([key])=>links.includes(key));
   const results=query.trim() && snapshot ? searchRecords(snapshot.rows,snapshot.pages,query,scope).slice(0,10) : undefined;
-  return <div className="management" data-compact={compact} data-drawer={drawer}
+  return <div className="management" style={preferences.style} data-motion={prefs.motion} data-size={prefs.text} data-density={prefs.density} data-corners={prefs.corners} data-compact={compact} data-drawer={drawer}
     onKeyDown={e=>{if(e.key==='Escape')showDrawer(false);}}>
     <header inert={drawer}>
       <button className="mg-toggle" aria-label={compact?'Expand navigation':'Collapse navigation'} onClick={()=>setCompact(!compact)}><Menu size={18}/></button>
@@ -175,6 +215,7 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
         setSnapshot(undefined);setDept(id);setPage('dashboard');setError('');setNotice('');
       }}/>
       <span className="mg-user">{session.display_name}</span>
+      {snapshot&&<TimeClock rows={snapshot.myShifts??[]} department={departments.find(d=>d.id===dept)?.name??dept} run={run} busy={busy} error={error}/>}
       {appearance}
       <button title="Switch workspace" aria-label="Switch workspace" onClick={()=>canLeave() && onSwitch()}><LayoutGrid size={18}/></button>
       <button aria-label="Sign out" title="Sign out" onClick={()=>canLeave() && onLogout()}><LogOut size={17}/></button>
@@ -192,11 +233,14 @@ export function ManagementApp({session,onSwitch,onLogout,onAdmin,appearance,open
       </div>
       <p className="mg-disclaimer">Synthetic demo only · Use fictional data. Monitoring alerts are not displayed here.</p>
       {(error || !dept) && <div role="alert">{error || 'No department assigned. Contact your administrator.'}</div>}
-      {snapshot && props && links.includes(page) && <div key={route} className="mg-page">
+      {page==='settings' && <Settings preferences={preferences} mode={mode} setMode={setMode}
+        admin={session.permissions.includes('administration:manage')?onAdmin:undefined}
+        reminders={links.includes('reminders')?()=>go('reminders'):undefined}/>}
+      {page!=='settings' && snapshot && props && links.includes(page) && <div key={route} className="mg-page">
         {page==='dashboard' ? <Dashboard {...snapshot} userId={session.user_id} displayName={session.display_name}
           department={departments.find(d=>d.id===dept)?.name??dept}
           canManage={session.permissions.includes('administration:manage')}
-          navigate={(action,record)=>go(action.page,action.page==='encounters' && record?.encounterId ? record.encounterId : record?.id,action.focus)}/> :
+          navigate={(action,record)=>action.page==='settings'&&session.permissions.includes('administration:manage')?onAdmin():go(action.page,action.page==='encounters' && record?.encounterId ? record.encounterId : record?.id,action.focus)}/> :
           page==='history' ? <>
             <h2>Department recovery</h2>
             <p>The last five checkpoints are stored on this device. Restoring also saves the current version. Activity history stays intact.</p>

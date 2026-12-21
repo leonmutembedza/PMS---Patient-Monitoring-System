@@ -1,3 +1,4 @@
+import { ink, readPreferences } from './src/management/Settings';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -127,3 +128,11 @@ const table=renderToStaticMarkup(<Table columns={['name','quantity']} rows={[{na
 assert.match(table,/&lt;test&gt;/);
 assert.match(table,/>0</);
 console.log('Management dashboard, forms and tables passed');
+assert.equal(ink('#ffffff'),'#000000');
+assert.equal(ink('#000000'),'#ffffff');
+assert.deepEqual(readPreferences('{'),readPreferences(null));
+const custom=readPreferences(JSON.stringify({sidebar:'#eeeeee',accent:'url(example)',start:'Week',motion:false}));
+assert.equal(custom.sidebar,'#eeeeee');
+assert.equal(custom.accent,readPreferences(null).accent);
+assert.equal(custom.start,'Week');
+assert.equal(custom.motion,false);

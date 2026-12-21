@@ -18,6 +18,7 @@ async function smoke() {
   }
   const at=(h,m=0)=>{const date=new Date();date.setHours(h,m,0,0);return date.toISOString();};
   const bookings=[{kind:'appointment',id:'a',patientId:'p',provider:'Demo provider',status:'Scheduled',start:at(9)}];
+  const myShifts=[];
   const invoices=[];
   let directory=[{id:'ICU',name:'Intensive Care Unit'},{id:'ED',name:'Emergency Department'}];
   window.__TAURI_INTERNALS__ = {
@@ -58,12 +59,15 @@ async function smoke() {
           Object.assign(invoice,{checkoutLocked:false,checkoutStatus:'SUCCESS',paid:1200});
         }else Object.assign(invoice,{checkoutLocked:true,checkoutStatus:'PENDING'});
       }
+      if(command==='management_command'&&args.action==='clock.in')myShifts.push({kind:'shift',name:'Test admin',status:'Present',arrival:at(8)});
+      if(command==='management_command'&&args.action==='clock.out')Object.assign(myShifts[0],{status:'Complete',departure:at(16,30)});
       if(command==='management_command') return {
+        myShifts,
         gatewayConfigured:true,
         version:0,role:'ADMIN',monitorPatients:{},activity:[],checkpoints:[],staff:[],
         pages:['patients','appointments','queue','encounters','beds','prescriptions','laboratory','inventory','equipment','billing','expenses','reports','staff','history','courses','tasks','reminders'],
         rows:[{id:'p',kind:'patient',name:'Demo patient',mrn:'DEMO-1',status:'Active',insurance:'Demo plan',policy:'TEST-1'},
-          ...bookings,...invoices,{kind:'availability',id:'hours',provider:'Demo provider',start:at(9),end:at(11)},
+          ...myShifts,...bookings,...invoices,{kind:'availability',id:'hours',provider:'Demo provider',start:at(9),end:at(11)},
           {kind:'invoice',id:'inv',patientId:'p',total:100,paid:0},
           {id:'r',kind:'result',labId:'l',patientId:'p',at:'2026-01-03T11:00:00Z',name:'Example',value:'7',units:'units',stage:'Reported'}],
       };
@@ -75,6 +79,12 @@ async function smoke() {
   await check(()=>find('Total Patients'),'Dashboard missing');
   if(document.querySelectorAll('.mg-metrics button').length!==4 || document.querySelectorAll('.mg-worklist').length!==2)
     throw Error('Dashboard density');
+  document.querySelector('[aria-label="My time clock"]').click();
+  find('Clock in').click();
+  await check(()=>find('Clock out')?.matches(':enabled'),'Clock in');
+  find('Clock out').click();
+  await check(()=>document.querySelector('.mg-clock')?.textContent.includes('8h 30m'),'Shift duration');
+  document.querySelector('[aria-label="Close time clock"]').click();
   find('Total Patients').click();
   await check(()=>find('Demo patient'),'Patient drill-down');
   find('Back to overview').click();
@@ -84,6 +94,19 @@ async function smoke() {
   find('Dashboard').click();
   await check(()=>find('Total Patients'),'Return to dashboard');
   find('Settings').click();
+  await check(()=>find('Ocean'),'Personal settings');
+  const root=document.querySelector('.management');
+  find('Ocean').click();
+  await check(()=>root.style.getPropertyValue('--primary')==='#1564ce','Palette applies');
+  const styleKey=Object.keys(localStorage).find(key=>key.startsWith('pms-management-style-v1:'));
+  if(JSON.parse(localStorage.getItem(styleKey)).accent!=='#1564ce')throw Error('Style persistence');
+  find('Workspace').click();
+  await check(()=>find('Compact'),'Workspace settings');
+  find('Compact').click();
+  await check(()=>root.dataset.density==='Compact','Compact mode');
+  find('Reset all styles').click();
+  await check(()=>root.dataset.density==='Comfortable'&&root.style.getPropertyValue('--primary')==='#d00924','Reset styles');
+  find('Administration').click();
   await check(()=>find('Governance') && find('Add staff'),'Governance');
   find('Department Management').click();
   await check(()=>find('Add department'),'Department Management');
@@ -131,6 +154,14 @@ async function smoke() {
   find('Timeline').click();
   await check(()=>document.body.textContent.includes('2026-01-03T11:00:00Z') &&
     document.body.textContent.includes('Example · 7 · units · Reported'),'Timeline');
+  for(const section of ['Appointments','Patients','Medical Record']){
+    const toggle=byLabel(section);
+    toggle.click();
+    await check(()=>toggle.getAttribute('aria-expanded')==='true' &&
+      document.querySelectorAll('.management nav button[aria-expanded=true]').length===1,'Exclusive navigation '+section);
+  }
+  byLabel('Medical Record').click();
+  await check(()=>!document.querySelector('.management nav button[aria-expanded=true]'),'Collapse active section');
   for(const button of pages) {
     const title=button.dataset.page;
     const parent=button.closest('.mg-subnav');
@@ -182,7 +213,7 @@ async function smoke() {
       await wait();
       document.querySelector('input[name=received]').click();
       inMain('Book visit').click();
-      await check(()=>document.querySelectorAll('.mg-table tbody tr').length===2,'Saved appointment');
+      await check(()=>document.querySelectorAll('main .mg-table tbody tr').length===2,'Saved appointment');
       await check(()=>document.body.textContent.includes('Paid · Cash'),'Cash receipt');
       inMain('Payment').click();
       await check(()=>method('PesePay'),'Payment panel');
@@ -223,7 +254,7 @@ async function smoke() {
       setFee('20');
       await wait();
       inMain('Book visit').click();
-      await check(()=>document.querySelector('.mg-table')?.textContent.includes('Claim submitted · USD 20.00')
+      await check(()=>document.querySelector('main .mg-table')?.textContent.includes('Claim submitted · USD 20.00')
         &&byLabel('Refresh records').matches(':enabled')&&!document.querySelector('.management form[data-dirty=yes]'),
         'Submitted claim stays unpaid');
     }

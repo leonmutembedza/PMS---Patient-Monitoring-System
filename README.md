@@ -4,13 +4,17 @@ After sign-in, choose a workspace. Both share the same light, dark and Liquid Gl
 
 ## Settings
 
-Administrators can open Settings from the workspace selector, the monitoring account menu or the management sidebar.
+In management, open **Settings** for personal appearance, layout and calendar preferences. Customizations save per user on this device. Display mode is shared with monitoring. **Reset all styles** restores the default layout, colors, month view and light mode.
+
+Administrators can open **Settings → Administration** from management or use the workspace selector or monitoring account menu.
 
 - **Governance** manages staff accounts, roles, department assignments and audit history. Shift scheduling is under **Staff → Staff & shifts** in management.
 - **Department Management** adds hospital units to both workspaces. Use a short code beginning with a letter. Deletion archives a unit and keeps its records. Reassign non-admin staff first, including suspended users. At least one department must remain. Enter the original code and name to restore a unit.
 - **Connectivity** saves offline test gateway profiles for HL7 v2 / MLLP or FHIR REST. Choose a department, enter a fictional device label, test host and port, and review the TLS setting. Do not enter credentials or patient information. Saving does not contact equipment, verify connectivity or import measurements.
 
 ## Management demo
+
+Use **Time clock** in the management header to start or finish work in the selected department. An active scheduled shift is used when available. Otherwise PMS records an unscheduled shift. Signing out leaves the shift open. Staff see their own history and administrators can review department attendance under **Staff → Staff & shifts**. Times come from the workstation and are displayed in local time.
 
 Dashboard Overview shows four metrics and two work lists for the signed-in role and selected department. Select a metric to inspect matching records. The administrator sees patient totals including archived charts, today's appointments excluding cancellations and no-shows, course enrollments including completions, and monthly receipts after refunds. The seven-day charts show daily registrations, visits, enrollments and receipts. Seed patients lack registration times and are excluded from the registration trend.
 

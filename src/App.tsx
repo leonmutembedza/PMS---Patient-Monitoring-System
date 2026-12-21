@@ -704,7 +704,7 @@ function SignedIn({ session, onLogout }: { session: UserSession; onLogout: () =>
   return <>
     <div inert={admin}>
       {workspace === 'management' && hasWorkspace(session, workspace)
-        ? <ManagementApp session={session} appearance={appearance} onLogout={onLogout} onSwitch={onSwitch} onAdmin={onAdmin} openMonitor={openMonitor}/>
+        ? <ManagementApp key={session.user_id} mode={theme} setMode={setTheme} session={session} appearance={appearance} onLogout={onLogout} onSwitch={onSwitch} onAdmin={onAdmin} openMonitor={openMonitor}/>
         : <WorkspaceSelector session={session} appearance={appearance} onChoose={choose} onLogout={onLogout} onAdmin={onAdmin}/>}
     </div>
     {admin && session.permissions.includes('administration:manage') &&
