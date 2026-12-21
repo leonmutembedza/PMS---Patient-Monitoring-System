@@ -38,12 +38,17 @@ fn find_mut<'a>(rows: &'a mut [Value], kind: &str, id: &str) -> Result<&'a mut V
         .ok_or_else(|| "Record unavailable".into())
 }
 
+mod pg;
+enum Storage {
+    Local(Mutex<Connection>),
+    Postgres(Box<pg::Store>),
+}
 struct App {
     origin: String,
     accounts: Value,
     sessions: Mutex<HashMap<String, (String, Instant)>>,
     attempts: Mutex<Vec<Instant>>,
-    db: Mutex<Connection>,
+    db: Storage,
 }
 type Shared = Arc<App>;
 type Failure = (StatusCode, String);
@@ -158,19 +163,13 @@ async fn api(
         .map(|v| Json(v).into_response())
 }
 
-fn records(app: &App, user: &str, input: &Value) -> Result<Value, Failure> {
-    let dept = input["department"].as_str().ok_or_else(denied)?;
-    let action = input["action"].as_str().ok_or_else(denied)?;
-    let mut db = app.db.lock().map_err(internal)?;
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(internal)?;
-    tx.execute(
-        "INSERT OR IGNORE INTO departments VALUES(?1,0,'[]')",
-        [dept],
-    )
-    .map_err(internal)?;
-    let (mut version,raw,now):(i64,String,String)=tx.query_row("SELECT version,records,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM departments WHERE id=?1",[dept],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(internal)?;
+fn apply(
+    input: &Value,
+    action: &str,
+    mut version: i64,
+    raw: String,
+    now: String,
+) -> Result<(i64, Vec<Value>), Failure> {
     let mut rows: Vec<Value> = serde_json::from_str(&raw).map_err(internal)?;
     if action != "load" {
         if input["version"] != version {
@@ -199,6 +198,29 @@ fn records(app: &App, user: &str, input: &Value) -> Result<Value, Failure> {
         }
         .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
         version += 1;
+    }
+    Ok((version, rows))
+}
+
+fn records(app: &App, user: &str, input: &Value) -> Result<Value, Failure> {
+    let dept = input["department"].as_str().ok_or_else(denied)?;
+    let action = input["action"].as_str().ok_or_else(denied)?;
+    let local = match &app.db {
+        Storage::Postgres(store) => return store.records(user, dept, action, input),
+        Storage::Local(db) => db,
+    };
+    let mut db = local.lock().map_err(internal)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(internal)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO departments VALUES(?1,0,'[]')",
+        [dept],
+    )
+    .map_err(internal)?;
+    let (version,raw,now):(i64,String,String)=tx.query_row("SELECT version,records,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM departments WHERE id=?1",[dept],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(internal)?;
+    let (version, rows) = apply(input, action, version, raw, now)?;
+    if action != "load" {
         tx.execute(
             "UPDATE departments SET version=?1,records=?2 WHERE id=?3",
             params![
@@ -251,13 +273,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = env::var("PORT").unwrap_or("8080".into()).parse::<u16>()?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let origin = format!("http://{}", listener.local_addr()?);
-    let db = Connection::open(env::var("PMS_PILOT_DB").unwrap_or("server/pilot.sqlite3".into()))?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS departments(id TEXT PRIMARY KEY,version INTEGER NOT NULL,records TEXT NOT NULL);
+    let db = if let Some(url) = env::var_os("PMS_PILOT_PG") {
+        let url = url
+            .into_string()
+            .map_err(|_| "Invalid PostgreSQL configuration")?;
+        if url.trim().is_empty() {
+            return Err("Empty PostgreSQL configuration".into());
+        }
+        let store = tokio::task::spawn_blocking(move || pg::Store::open(url))
+            .await?
+            .map_err(|_| "PostgreSQL connection or migration failed")?;
+        Storage::Postgres(Box::new(store))
+    } else {
+        let db =
+            Connection::open(env::var("PMS_PILOT_DB").unwrap_or("server/pilot.sqlite3".into()))?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS departments(id TEXT PRIMARY KEY,version INTEGER NOT NULL,records TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS audit(actor TEXT,department TEXT,action TEXT,version INTEGER,at TEXT);")?;
+        Storage::Local(Mutex::new(db))
+    };
     let state = Arc::new(App {
         origin: origin.clone(),
         accounts,
-        db: Mutex::new(db),
+        db,
         sessions: Mutex::default(),
         attempts: Mutex::default(),
     });
@@ -266,10 +303,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/ready",
             get(|State(s): State<Shared>| async move {
-                if s.db.lock().is_ok_and(|db| {
-                    db.query_row("SELECT count(*) FROM departments", [], |_| Ok(()))
-                        .is_ok()
-                }) {
+                if tokio::task::spawn_blocking(move || match &s.db {
+                    Storage::Postgres(store) => store.ready(),
+                    Storage::Local(local) => local.lock().is_ok_and(|db| {
+                        db.query_row("SELECT count(*) FROM departments", [], |_| Ok(()))
+                            .is_ok()
+                    }),
+                })
+                .await
+                .unwrap_or(false)
+                {
                     StatusCode::OK
                 } else {
                     StatusCode::SERVICE_UNAVAILABLE
