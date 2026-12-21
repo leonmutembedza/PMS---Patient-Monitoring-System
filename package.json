@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:pilot": "tsc --noEmit && vite build --config vite.pilot.ts",
     "test": "npm run test:dsp && npm run test:ui && npm run test:management && npm run test:rust",
     "test:management": "tsx test_management.tsx && tsx test_care.tsx && tsx test_operations.ts && node scripts/test-pesepay.mjs",
     "test:dsp": "tsx test_dsp.ts",

@@ -31,3 +31,10 @@ src-tauri/target/
 
 # Local Remotion demo
 /docs/pms-video-remotion-project/
+/server/target/
+/server/*.sqlite3*
+/dist-web/
+.env
+.env.*
+!.env.example
+/src.zip

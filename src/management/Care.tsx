@@ -78,14 +78,14 @@ function Registry(props: PageProps) {
         onChange={event => { setQuery(event.target.value); setSelected(''); }} />
       <span>{matches.length} records</span>
     </div>
-    {!status&&<details className="mg-card">
+    {!status&&(!props.pilot||props.role==="RECEPTIONIST")&&<details className="mg-card">
       <summary>Register patient</summary>
       <p>Search first to avoid duplicate records. Only choose Separate patient after reviewing possible matches.</p>
       <Form title="Registration" fields={patientFields} submit="Register" onSave={data => run('patients.register', data)} />
     </details>}
     {patient && <Profile key={patient.id} patient={patient} {...props} />}
     <Table rows={matches} columns={['mrn', 'name', 'dob', 'phone', 'status']}
-      actions={r => <button onClick={() => setSelected(r.id)}>View chart</button>} />
+      actions={props.pilot?undefined:r => <button onClick={() => setSelected(r.id)}>View chart</button>} />
   </>;
 }
 

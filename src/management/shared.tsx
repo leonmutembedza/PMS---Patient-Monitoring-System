@@ -5,6 +5,7 @@ import { Bed, Check, ChevronDown, Hospital, Pill, Search, Stethoscope, UserRound
 export type Row = Record<string, any>;
 export interface PageProps {
   staff?:Row[];
+  pilot?:boolean;
   calendarStart?:string;
   focus?:string;
   gatewayConfigured?:boolean;

@@ -51,7 +51,7 @@ export function availableSlots(rows:Row[], day:string, provider:string, patientI
   return [...times].sort((a,b)=>a-b).map(t=>new Date(t).toISOString());
 }
 
-function Booking({rows,run,day,providers,initialProvider,visit,saved,role,gatewayConfigured}:Pick<PageProps,'rows'|'run'|'role'|'gatewayConfigured'>&{
+function Booking({pilot,rows,run,day,providers,initialProvider,visit,saved,role,gatewayConfigured}:Pick<PageProps,'pilot'|'rows'|'run'|'role'|'gatewayConfigured'>&{
   day:string;providers:string[];initialProvider:string;visit?:Row;saved:(date:string)=>void;
 }) {
   const patients=Object.fromEntries(rows.filter(r=>r.kind==='patient'&&r.status!=='Archived').map(r=>[r.id,r.name+' · '+r.mrn]));
@@ -94,13 +94,15 @@ function Booking({rows,run,day,providers,initialProvider,visit,saved,role,gatewa
           {labels.indexOf(labels[i])===labels.lastIndexOf(labels[i])?labels[i]:
             new Date(time).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset'})}
         </button>)}</div>}
-    {!visit&&canCollect(role)&&<PaymentFields key={patient} booking configured={gatewayConfigured}
+    {!pilot&&!visit&&canCollect(role)&&<PaymentFields key={patient} booking configured={gatewayConfigured}
       patient={rows.find(r=>r.kind==='patient'&&r.id===patient)}/>}
     <button className="mg-primary" disabled={busy||!valid}>{visit?'Save new time':'Book visit'}</button>
   </form>;
 }
 
-export function Schedule({calendarStart,rows,run,recordId,focus,onView,role,gatewayConfigured}:PageProps) {
+export function Schedule({pilot,calendarStart,rows,run,recordId,focus,onView,role,gatewayConfigured}:PageProps) {
+  const readOnly=pilot&&role!=='RECEPTIONIST';
+  const payments=!pilot&&canCollect(role);
   const linked=rows.find(r=>r.kind==='appointment'&&r.id===recordId);
   const today=localDay(new Date());
   const [day,setDay]=useState(()=>linked?localDay(new Date(linked.start)):today);
@@ -136,7 +138,7 @@ export function Schedule({calendarStart,rows,run,recordId,focus,onView,role,gate
   }
   const format=(key:string)=>new Date(key+'T12:00').toLocaleDateString(undefined,
     month?{month:'long',year:'numeric'}:{day:'numeric',month:'short',year:'numeric'});
-  if(view==='Payment'&&editing&&canCollect(role))return <AppointmentPayment visit={editing}
+  if(view==='Payment'&&editing&&payments)return <AppointmentPayment visit={editing}
     patient={patients.get(editing.patientId)} invoice={invoices.get(editing.id)} run={run}
     gatewayConfigured={gatewayConfigured} close={()=>open('Day',editing.date)}/>;
   if(booking||setup) return <section className="mg-card mg-panel">
@@ -148,7 +150,7 @@ export function Schedule({calendarStart,rows,run,recordId,focus,onView,role,gate
     {booking&&!providers.length?<div className="mg-empty">
       <p>Add provider hours before booking your first visit.</p>
       <button className="mg-primary" onClick={()=>open('Provider availability')}>Set schedule</button>
-    </div>:booking?<Booking role={role} gatewayConfigured={gatewayConfigured} rows={rows} run={run} providers={providers} day={day} initialProvider={provider}
+    </div>:booking?<Booking pilot={pilot} role={role} gatewayConfigured={gatewayConfigured} rows={rows} run={run} providers={providers} day={day} initialProvider={provider}
       visit={editing} saved={date=>{filter('');open('Day',date);}}/>:<>
       <p>Start and end on the hour or half-hour.</p>
       <Form title="Provider availability" fields={{provider:'text',start:'datetime-local',end:'datetime-local'}}
@@ -163,10 +165,10 @@ export function Schedule({calendarStart,rows,run,recordId,focus,onView,role,gate
         {['Month','Week','Day','List','Pending'].map(mode=><button key={mode} aria-pressed={view===mode}
           onClick={()=>open(mode)}>{mode==='Pending'?<><span className="mg-full">Awaiting confirmation</span><span className="mg-short">Pending</span></>:mode}</button>)}
       </div>
-      <div className="mg-actions">
+      {!readOnly&&<div className="mg-actions">
         <button onClick={()=>open('Provider availability')}><CalendarClock size={16}/> Set schedule</button>
         <button className="mg-primary" onClick={()=>open('Book a visit')}><CalendarPlus size={16}/> Book appointment</button>
-      </div>
+      </div>}
     </div>
     <div className="mg-list-heading mg-datebar">
       {all?<h2>{view==='Pending'?'Awaiting confirmation':'All appointments'} ({agenda.length})</h2>:
@@ -206,14 +208,14 @@ export function Schedule({calendarStart,rows,run,recordId,focus,onView,role,gate
       <h3>Appointment agenda · {agenda.length} total</h3>
       <p>The agenda includes cancellations and no-shows. Select a calendar date to see its visits.</p>
     </>}
-    <Table rows={agenda} columns={['localTime','patient','provider','status',...(canCollect(role)?['payment']:[])]} actions={r=><>
-      {canCollect(role)&&active(r)&&<button onClick={()=>open('Payment',r.date,r)}>Payment</button>}
+    <Table rows={agenda} columns={['localTime','patient','provider','status',...(payments?['payment']:[])]} actions={readOnly?undefined:r=><>
+      {payments&&active(r)&&<button onClick={()=>open('Payment',r.date,r)}>Payment</button>}
       {['Scheduled','Confirmed'].includes(r.status)&&<>
-        <button className="mg-primary" onClick={()=>run('appointments.checkin',r)}>Check in</button>
+        {!pilot&&<><button className="mg-primary" onClick={()=>run('appointments.checkin',r)}>Check in</button>
         {r.status==='Scheduled'?<button onClick={()=>run('appointments.confirm',r)}>Confirm</button>:
-          <button onClick={()=>run('appointments.noShow',r)}>No show</button>}
+          <button onClick={()=>run('appointments.noShow',r)}>No show</button>}</>}
         <button onClick={()=>open('Book a visit',r.date,r)}>Reschedule</button>
-        <button onClick={()=>{if(window.confirm('Cancel the appointment for '+r.patient+' at '+r.localTime+'?'))void run('appointments.cancel',r);}}>Cancel</button>
+        {!pilot&&<button onClick={()=>{if(window.confirm('Cancel the appointment for '+r.patient+' at '+r.localTime+'?'))void run('appointments.cancel',r);}}>Cancel</button>}
       </>}</>}/>
   </section>;
 }

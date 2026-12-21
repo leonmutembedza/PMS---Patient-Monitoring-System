@@ -1,0 +1,13 @@
+.pilot-login { display:grid;place-items:center;min-height:100dvh;background:#f3f5f8;color:#202936; }
+.pilot-login form { width:min(390px,94vw);padding:32px;background:white;border-radius:20px;box-shadow:0 12px 40px #17203312; }
+.pilot-login strong { color:#bf1430; }
+.pilot-login h1 { font-size:28px;font-weight:650;margin-top:12px; }
+.pilot-login p { font-size:14px;color:#526174; }
+.pilot-login label { display:grid;gap:6px;margin-block:18px;font-size:14px; }
+.pilot-login input,.pilot-login button { padding:10px;border:1px solid #cdd4de;border-radius:10px; }
+.pilot-login button { background:#c5102e;color:white;width:100%;cursor:pointer; }
+.pilot header span { margin-left:auto; }
+@media(max-width:900px){
+  .management.pilot { grid-template-rows:auto auto minmax(0,1fr); }
+  .management.pilot nav { visibility:visible;transform:none;position:static;grid-area:2/1;display:flex;width:100%;padding:5px;border-radius:0; }
+}
